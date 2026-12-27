@@ -39,10 +39,11 @@ class GameView(context: Context) : View(context) {
     }
 
     // Urutan dari bawah ke atas. x,y = posisi potongan PNG di kanvas 1024x1024.
-    // id = nomor layer asli; 0 = isian kulit dada & kain yang tidak ada di gambar asli.
+    // id = nomor layer asli; 0 = isian buatan: kulit dada, leher di bawah dagu,
+    // dan kain hoodie yang bolong di gambar asli (di bawah rambut, kerah, dan tepi lengan).
     private val layers = listOf(
         Layer(1, "01-back-hair", 112f, 0f),
-        Layer(0, "01b-chest-fill", 407f, 369f),
+        Layer(0, "01b-chest-fill", 232f, 293f),
         Layer(2, "02-pleated-skirt", 272f, 907f),
         Layer(3, "03-neck", 464f, 335f),
         Layer(4, "04-hoodie-body", 278f, 478f),
