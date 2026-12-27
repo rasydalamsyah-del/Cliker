@@ -180,9 +180,11 @@ class GameView(context: Context) : View(context) {
         val areaTop = hudRect.bottom + hf * 0.01f
         val areaBottom = buttonRect.top - hf * 0.01f
         val areaH = areaBottom - areaTop
-        charScale = min(wf * 1.1f / 1024f, areaH / 1024f)
+        // Bagian bawah karakter (rok terpotong) disembunyikan di balik tombol.
+        val under = btnH * 0.5f
+        charScale = min(wf * 1.3f / 1024f, (areaH + under) / 1024f)
         charLeft = (wf - 1024f * charScale) / 2f
-        charTop = areaBottom - 1024f * charScale
+        charTop = areaBottom + under - 1024f * charScale
 
         val cx = wf / 2f
         val cy = charTop + 420f * charScale
@@ -364,7 +366,7 @@ class GameView(context: Context) : View(context) {
         textPaint.color = Color.rgb(70, 50, 110)
         val tx = hudRect.left + r * 2f
         canvas.drawText(formatNumber(coins), tx, cy + textPaint.textSize * 0.1f, textPaint)
-        canvas.drawText("+${formatNumber(perTap)} koin tiap ketukan", tx, cy + r * 0.72f, subTextPaint)
+        canvas.drawText("+${formatNumber(perTap)} per ketuk", tx, cy + r * 0.72f, subTextPaint)
 
         subTextPaint.textAlign = Paint.Align.RIGHT
         canvas.drawText("Ketukan: ${formatNumber(totalTaps)}", hudRect.right - r * 0.7f, cy + r * 0.72f, subTextPaint)
