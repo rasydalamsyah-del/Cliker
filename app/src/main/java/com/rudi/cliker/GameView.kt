@@ -34,34 +34,36 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Layer karakter ----------
 
-    private class Layer(val name: String, val x: Float, val y: Float) {
+    private class Layer(val id: Int, val name: String, val x: Float, val y: Float) {
         lateinit var bmp: Bitmap
     }
 
     // Urutan dari bawah ke atas. x,y = posisi potongan PNG di kanvas 1024x1024.
+    // id = nomor layer asli; 0 = isian kulit dada & kain yang tidak ada di gambar asli.
     private val layers = listOf(
-        Layer("01-back-hair", 112f, 0f),
-        Layer("02-pleated-skirt", 272f, 907f),
-        Layer("03-neck", 464f, 335f),
-        Layer("04-hoodie-body", 278f, 478f),
-        Layer("05-sailor-collar", 358f, 361f),
-        Layer("06-left-sleeve-hand", 74f, 423f),
-        Layer("07-right-sleeve-hand", 659f, 443f),
-        Layer("08-hoodie-drawstrings", 438f, 473f),
-        Layer("09-chest-bow-ribbon", 448f, 494f),
-        Layer("10-face-ears", 388f, 118f),
-        Layer("11-mouth-interior-tongue", 489f, 290f),
-        Layer("12-upper-lip-line", 489f, 290f),
-        Layer("13-left-eye", 398f, 226f),
-        Layer("14-right-eye", 527f, 193f),
-        Layer("15-left-eyebrow", 404f, 187f),
-        Layer("16-right-eyebrow", 512f, 164f),
-        Layer("17-left-side-hair", 294f, 1f),
-        Layer("18-right-side-hair", 605f, 65f),
-        Layer("19-front-bangs", 368f, 8f),
-        Layer("20-braided-side-lock", 576f, 109f),
-        Layer("21-hair-ribbon", 611f, 145f),
-        Layer("22-star-hair-clip", 582f, 121f),
+        Layer(1, "01-back-hair", 112f, 0f),
+        Layer(0, "01b-chest-fill", 407f, 369f),
+        Layer(2, "02-pleated-skirt", 272f, 907f),
+        Layer(3, "03-neck", 464f, 335f),
+        Layer(4, "04-hoodie-body", 278f, 478f),
+        Layer(5, "05-sailor-collar", 358f, 361f),
+        Layer(6, "06-left-sleeve-hand", 74f, 423f),
+        Layer(7, "07-right-sleeve-hand", 659f, 443f),
+        Layer(8, "08-hoodie-drawstrings", 438f, 473f),
+        Layer(9, "09-chest-bow-ribbon", 448f, 494f),
+        Layer(10, "10-face-ears", 388f, 118f),
+        Layer(11, "11-mouth-interior-tongue", 489f, 290f),
+        Layer(12, "12-upper-lip-line", 489f, 290f),
+        Layer(13, "13-left-eye", 398f, 226f),
+        Layer(14, "14-right-eye", 527f, 193f),
+        Layer(15, "15-left-eyebrow", 404f, 187f),
+        Layer(16, "16-right-eyebrow", 512f, 164f),
+        Layer(17, "17-left-side-hair", 294f, 1f),
+        Layer(18, "18-right-side-hair", 605f, 65f),
+        Layer(19, "19-front-bangs", 368f, 8f),
+        Layer(20, "20-braided-side-lock", 576f, 109f),
+        Layer(21, "21-hair-ribbon", 611f, 145f),
+        Layer(22, "22-star-hair-clip", 582f, 121f),
     )
 
     init {
@@ -284,8 +286,8 @@ class GameView(context: Context) : View(context) {
         world.postScale(charScale, charScale)
         world.postTranslate(charLeft, charTop)
 
-        for ((i, l) in layers.withIndex()) {
-            val n = i + 1
+        for (l in layers) {
+            val n = l.id
             layerMatrix.setTranslate(l.x, l.y)
 
             // Gerak lokal tiap layer.
@@ -305,7 +307,7 @@ class GameView(context: Context) : View(context) {
             }
 
             // Gerak kelompok: kepala atau badan.
-            if (n == 1 || n >= 10) {
+            if (n == 1 || n >= 10) { // kepala
                 layerMatrix.postRotate(tilt, 530f, 430f)
                 layerMatrix.postTranslate(0f, headDy)
             } else {
