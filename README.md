@@ -4,7 +4,14 @@ Game clicker Android (Kotlin). Karakter anime di tengah layar dibuat dari 22 lay
 yang digerakkan lewat kode: napas, kedip, rambut bergoyang, dan reaksi saat diketuk.
 
 ## Cara main
-- Ketuk karakter untuk dapat koin. Akan muncul hati dan koin.
+- Ketuk karakter untuk dapat koin. Setiap ketukan memberi koin, di bagian mana pun.
+- Reaksinya beda per bagian:
+  - **Kepala:** dielus, matanya menyipit senang ("Hehe~").
+  - **Rambut:** rambutnya bergoyang kencang dan dia kaget.
+  - **Pipi:** pipinya merona.
+  - **Badan:** memantul dengan hati dan koin.
+- Dia menyapa sambil melambai saat game dibuka, bicara lewat balon teks,
+  sesekali memiringkan kepala, dan mengoceh kalau lama tidak diketuk.
 - Tombol **Upgrade Ketukan** di bawah menambah koin per ketukan.
 - Progres tersimpan otomatis di HP.
 
@@ -18,7 +25,8 @@ Setiap kali kode di branch `main` berubah, APK baru dibuat otomatis.
 Build juga bisa dijalankan manual lewat tombol **Run workflow**.
 
 ## Struktur
-- `app/src/main/java/com/rudi/cliker/GameView.kt` — gambar, animasi, dan logika game.
+- `app/src/main/java/com/rudi/cliker/Character.kt` — layer karakter, semua gerakan, ekspresi, dan area sentuh.
+- `app/src/main/java/com/rudi/cliker/GameView.kt` — layar, koin, upgrade, balon teks, dan logika game.
 - `app/src/main/assets/layers/` — layer karakter (dipotong dari kanvas 1024x1024).
 - `.github/workflows/build-apk.yml` — build APK di GitHub Actions.
 

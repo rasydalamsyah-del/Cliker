@@ -208,7 +208,7 @@ class Character(context: Context) {
         val wt = t - waveStart
         if (wt < 0f || wt > WAVE_DUR) return 0f
         val env = smooth(wt / 0.35f) * smooth((WAVE_DUR - wt) / 0.45f)
-        return -env * (11f + 6f * sin(wt * TWO_PI * 1.7f))
+        return -env * (7f + 4f * sin(wt * TWO_PI * 1.7f))
     }
 
     /** Seberapa terbuka mulut saat bicara (0.3..1), 1 kalau diam. */
