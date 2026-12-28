@@ -1,12 +1,9 @@
 package com.rudi.cliker
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
@@ -16,10 +13,8 @@ import android.graphics.Typeface
 import android.view.MotionEvent
 import android.view.View
 import java.util.Locale
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
@@ -32,46 +27,7 @@ import kotlin.random.Random
  */
 class GameView(context: Context) : View(context) {
 
-    // ---------- Layer karakter ----------
-
-    private class Layer(val id: Int, val name: String, val x: Float, val y: Float) {
-        lateinit var bmp: Bitmap
-    }
-
-    // Urutan dari bawah ke atas. x,y = posisi potongan PNG di kanvas 1024x1024.
-    // id = nomor layer asli; 0 = isian buatan: kulit dada, leher di bawah dagu,
-    // dan kain hoodie yang bolong di gambar asli (di bawah rambut, kerah, dan tepi lengan).
-    private val layers = listOf(
-        Layer(1, "01-back-hair", 112f, 0f),
-        Layer(0, "01b-chest-fill", 232f, 293f),
-        Layer(2, "02-pleated-skirt", 272f, 907f),
-        Layer(3, "03-neck", 464f, 335f),
-        Layer(4, "04-hoodie-body", 278f, 478f),
-        Layer(5, "05-sailor-collar", 358f, 361f),
-        Layer(6, "06-left-sleeve-hand", 74f, 423f),
-        Layer(7, "07-right-sleeve-hand", 659f, 443f),
-        Layer(8, "08-hoodie-drawstrings", 438f, 473f),
-        Layer(9, "09-chest-bow-ribbon", 448f, 494f),
-        Layer(10, "10-face-ears", 388f, 118f),
-        Layer(11, "11-mouth-interior-tongue", 489f, 290f),
-        Layer(12, "12-upper-lip-line", 489f, 290f),
-        Layer(13, "13-left-eye", 398f, 226f),
-        Layer(14, "14-right-eye", 527f, 193f),
-        Layer(15, "15-left-eyebrow", 404f, 187f),
-        Layer(16, "16-right-eyebrow", 512f, 164f),
-        Layer(17, "17-left-side-hair", 294f, 1f),
-        Layer(18, "18-right-side-hair", 605f, 65f),
-        Layer(19, "19-front-bangs", 368f, 8f),
-        Layer(20, "20-braided-side-lock", 576f, 109f),
-        Layer(21, "21-hair-ribbon", 611f, 145f),
-        Layer(22, "22-star-hair-clip", 582f, 121f),
-    )
-
-    init {
-        for (l in layers) {
-            context.assets.open("layers/${l.name}.png").use { l.bmp = BitmapFactory.decodeStream(it) }
-        }
-    }
+    private val character = Character(context)
 
     // ---------- Data game ----------
 
@@ -97,15 +53,11 @@ class GameView(context: Context) : View(context) {
     private var lastNanos = startNanos
     private var lastSave = 0f
 
-    private var tapEnergy = 0f          // 0..1, naik saat diketuk, turun pelan
-    private var lastTapTime = -10f      // detik
-    private var nextBlink = 2f
-    private var blinkStart = -1f
-    private var doubleBlink = false
-
-    private val layerMatrix = Matrix()
-    private val world = Matrix()        // kanvas 1024 -> layar (+ pantulan)
-    private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private var lastInteraction = 0f    // detik, ketukan terakhir
+    private var lastIdleLine = 0f
+    private var greeted = false
+    private var nextIdleWave = 35f
+    private val anchor = FloatArray(2)
 
     // ---------- Partikel ----------
 
@@ -163,6 +115,16 @@ class GameView(context: Context) : View(context) {
         style = Paint.Style.STROKE; color = Color.rgb(120, 60, 0)
     }
 
+    private val bubbleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val bubbleEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(170, 130, 235); style = Paint.Style.STROKE
+    }
+    private val bubbleText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(80, 55, 130); typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+    }
+    private val bubbleRect = RectF()
+    private val tail = Path()
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         val wf = w.toFloat()
@@ -203,6 +165,8 @@ class GameView(context: Context) : View(context) {
         floatStrokePaint.textSize = wf * 0.06f
         floatStrokePaint.strokeWidth = wf * 0.008f
         coinEdgePaint.strokeWidth = hudH * 0.04f
+        bubbleText.textSize = wf * 0.05f
+        bubbleEdge.strokeWidth = wf * 0.006f
     }
 
     // ---------- Gambar ----------
@@ -219,8 +183,9 @@ class GameView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         canvas.drawCircle(width / 2f, charTop + 420f * charScale, 520f * charScale, glowPaint)
 
-        drawCharacter(canvas, t)
+        drawCharacter(canvas)
         drawParticles(canvas)
+        drawSpeech(canvas)
         drawHud(canvas)
         drawButton(canvas)
 
@@ -228,16 +193,10 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun update(t: Float, dt: Float) {
-        tapEnergy *= exp(-dt * 1.6f)
+        character.update(t, dt)
+        updateChatter(t)
         buttonFlash = (buttonFlash - dt * 3f).coerceAtLeast(0f)
         shakeButton = (shakeButton - dt * 3f).coerceAtLeast(0f)
-
-        // Kedip acak tiap 2-5 detik, kadang dua kali.
-        if (t >= nextBlink) {
-            blinkStart = t
-            doubleBlink = Random.nextFloat() < 0.25f
-            nextBlink = t + 2f + Random.nextFloat() * 3f
-        }
 
         val it = particles.iterator()
         while (it.hasNext()) {
@@ -255,69 +214,74 @@ class GameView(context: Context) : View(context) {
         }
     }
 
-    /** 0 = mata terbuka, 1 = tertutup. */
-    private fun blinkAmount(t: Float): Float {
-        if (blinkStart < 0f) return 0f
-        val d = 0.16f
-        var p = t - blinkStart
-        if (doubleBlink && p > d + 0.08f) p -= d + 0.08f
-        if (p < 0f || p > d) return 0f
-        return 1f - abs(p / d * 2f - 1f)
+    /** Sapaan saat dibuka, celoteh saat lama tidak diketuk, dan lambaian sesekali. */
+    private fun updateChatter(t: Float) {
+        if (!greeted && t > 0.5f) {
+            greeted = true
+            lastInteraction = t
+            character.wave()
+            character.setMood(Character.Mood.HAPPY, 2.2f)
+            character.say(if (totalTaps == 0L) "Halo! Ayo main bareng!" else "Halo, selamat datang lagi!", 2.6f)
+            lastIdleLine = t
+        }
+        val idle = t - lastInteraction
+        if (idle > 9f && t - lastIdleLine > 9f && !character.isTalking) {
+            lastIdleLine = t
+            if (coins >= upgradeCost) {
+                character.setMood(Character.Mood.HAPPY, 2f)
+                character.say("Koinnya cukup buat upgrade!")
+            } else {
+                val (line, mood) = IDLE_LINES[Random.nextInt(IDLE_LINES.size)]
+                character.setMood(mood, 2f)
+                character.say(line)
+            }
+        }
+        if (t > nextIdleWave && idle > 5f && !character.isTalking) {
+            nextIdleWave = t + 35f + Random.nextFloat() * 20f
+            lastIdleLine = t
+            character.wave()
+            character.setMood(Character.Mood.HAPPY, 2f)
+            character.say("Halo~ masih di sini?", 2.4f)
+        }
     }
 
-    private fun drawCharacter(canvas: Canvas, t: Float) {
-        val twoPi = (2.0 * PI).toFloat()
-        val breath = sin(t * twoPi / 3.6f)
-        val tilt = sin(t * twoPi / 5.3f) * 1.3f + tapEnergy * 2.2f * sin(t * 9f)
-        val headDy = -5f * breath - 6f * tapEnergy
+    private fun drawCharacter(canvas: Canvas) {
+        character.draw(canvas, charScale, charLeft, charTop)
+    }
 
-        // Goyangan rambut: pelan saat diam, kencang sesudah diketuk.
-        val swayL = sin(t * twoPi / 3.1f) + tapEnergy * 2.6f * sin(t * 13f)
-        val swayR = sin(t * twoPi / 3.1f + 0.9f) + tapEnergy * 2.6f * sin(t * 13f + 1.1f)
-
-        val blink = blinkAmount(t)
-        val eyeScale = 1f - 0.88f * blink
-
-        // Pantulan saat diketuk (melebar lalu memanjang).
-        val bt = t - lastTapTime
-        val bounce = if (bt < 1.2f) 0.04f * exp(-bt * 7f) * cos(bt * 24f) else 0f
-
-        world.reset()
-        world.postScale(1f + bounce, 1f - bounce, 512f, 1024f)
-        world.postScale(charScale, charScale)
-        world.postTranslate(charLeft, charTop)
-
-        for (l in layers) {
-            val n = l.id
-            layerMatrix.setTranslate(l.x, l.y)
-
-            // Gerak lokal tiap layer.
-            when (n) {
-                1 -> layerMatrix.postSkew(swayL * 0.010f, 0f, 512f, 80f)          // rambut belakang
-                6 -> layerMatrix.postRotate(-0.9f * breath, 350f, 470f)          // lengan kiri
-                7 -> layerMatrix.postRotate(0.9f * breath, 690f, 480f)           // lengan kanan
-                11 -> layerMatrix.postScale(1f, 1f + 0.4f * tapEnergy, 515f, 292f) // mulut makin terbuka
-                13 -> layerMatrix.postScale(1f, eyeScale, 435f, 260f)            // mata kiri
-                14 -> layerMatrix.postScale(1f, eyeScale, 566f, 228f)            // mata kanan
-                15, 16 -> layerMatrix.postTranslate(0f, -7f * tapEnergy + 3f * blink) // alis
-                17 -> layerMatrix.postSkew(swayL * 0.020f, 0f, 400f, 60f)        // rambut samping kiri
-                18 -> layerMatrix.postSkew(swayR * 0.020f, 0f, 640f, 90f)        // rambut samping kanan
-                19 -> layerMatrix.postSkew(swayL * 0.006f, 0f, 490f, 20f)        // poni
-                20 -> layerMatrix.postRotate(swayR * 1.2f, 590f, 115f)           // kepang
-                21 -> layerMatrix.postRotate(swayR * 3.5f, 625f, 150f)           // pita rambut
-            }
-
-            // Gerak kelompok: kepala atau badan.
-            if (n == 1 || n >= 10) { // kepala
-                layerMatrix.postRotate(tilt, 530f, 430f)
-                layerMatrix.postTranslate(0f, headDy)
-            } else {
-                layerMatrix.postScale(1f - 0.004f * breath, 1f + 0.009f * breath, 512f, 1024f)
-            }
-
-            layerMatrix.postConcat(world)
-            canvas.drawBitmap(l.bmp, layerMatrix, bmpPaint)
-        }
+    private fun drawSpeech(canvas: Canvas) {
+        val text = character.speech ?: return
+        val a = character.speechAlpha()
+        if (a <= 0f) return
+        character.speechAnchor(anchor)
+        val pad = bubbleText.textSize * 0.6f
+        val tw = bubbleText.measureText(text)
+        val bw = tw + pad * 2f
+        val bh = bubbleText.textSize + pad * 1.6f
+        val margin = width * 0.04f
+        var left = anchor[0] - bw * 0.2f
+        left = left.coerceIn(margin, width - margin - bw)
+        var top = anchor[1] - bh - bh * 0.6f
+        top = top.coerceAtLeast(hudRect.bottom + margin * 0.5f)
+        val pop = 0.85f + 0.15f * a
+        canvas.save()
+        canvas.scale(pop, pop, anchor[0], anchor[1])
+        bubbleFill.alpha = (a * 245).toInt()
+        bubbleEdge.alpha = (a * 255).toInt()
+        bubbleText.alpha = (a * 255).toInt()
+        bubbleRect.set(left, top, left + bw, top + bh)
+        val r = bh * 0.45f
+        tail.reset()
+        val tx = anchor[0].coerceIn(left + r, left + bw - r)
+        tail.moveTo(tx - bh * 0.22f, top + bh - 2f)
+        tail.lineTo(anchor[0], anchor[1])
+        tail.lineTo(tx + bh * 0.22f, top + bh - 2f)
+        tail.close()
+        canvas.drawPath(tail, bubbleFill)
+        canvas.drawRoundRect(bubbleRect, r, r, bubbleFill)
+        canvas.drawRoundRect(bubbleRect, r, r, bubbleEdge)
+        canvas.drawText(text, left + bw / 2f, top + bh / 2f + bubbleText.textSize * 0.36f, bubbleText)
+        canvas.restore()
     }
 
     private fun drawParticles(canvas: Canvas) {
@@ -438,15 +402,40 @@ class GameView(context: Context) : View(context) {
         val gain = perTap
         coins += gain
         totalTaps++
-        tapEnergy = min(1f, tapEnergy + 0.35f)
-        lastTapTime = (System.nanoTime() - startNanos) / 1e9f
+        val t = character.time
+        lastInteraction = t
+
+        // Titik ketukan dalam koordinat kanvas 1024 untuk menentukan bagian tubuh.
+        val area = character.areaAt((x - charLeft) / charScale, (y - charTop) / charScale)
+        val canTalk = !character.isTalking || t - lastLineTime > 1.2f
+        when (area) {
+            Character.Area.HEAD -> {
+                character.pat()
+                if (canTalk) speak(pick(PAT_LINES))
+            }
+            Character.Area.HAIR -> {
+                character.ruffleHair()
+                if (canTalk) speak(pick(HAIR_LINES))
+            }
+            Character.Area.CHEEK -> {
+                character.blushCheeks()
+                if (canTalk) speak(pick(CHEEK_LINES))
+            }
+            Character.Area.BODY -> {
+                character.bounce()
+                if (!character.isTalking && Random.nextFloat() < 0.2f) {
+                    character.setMood(Character.Mood.HAPPY, 1f)
+                    speak(pick(BODY_LINES))
+                }
+            }
+        }
 
         val u = width / 1080f
         particles.add(
             Particle(x, y - 40f * u, 0f, -260f * u, 0.9f, 0f, false, "+${formatNumber(gain)}",
                 Color.rgb(255, 205, 50), 0f)
         )
-        repeat(2) {
+        repeat(if (area == Character.Area.BODY) 2 else 1) {
             particles.add(
                 Particle(
                     x + (Random.nextFloat() - 0.5f) * 80f * u, y,
@@ -466,16 +455,29 @@ class GameView(context: Context) : View(context) {
         while (particles.size > 120) particles.removeAt(0)
     }
 
+    private var lastLineTime = -10f
+
+    private fun speak(line: String, duration: Float = 1.8f) {
+        lastLineTime = character.time
+        character.say(line, duration)
+    }
+
+    private fun pick(lines: Array<String>): String = lines[Random.nextInt(lines.size)]
+
     private fun tryUpgrade() {
         val cost = upgradeCost
+        lastInteraction = character.time
         if (coins >= cost) {
             coins -= cost
             level++
             buttonFlash = 1f
-            tapEnergy = 1f
+            character.cheer()
+            speak(pick(UPGRADE_LINES), 2f)
             save()
         } else {
             shakeButton = 1f
+            character.setMood(Character.Mood.POUT, 1.6f)
+            speak("Koinnya belum cukup...", 1.8f)
         }
     }
 
@@ -484,5 +486,19 @@ class GameView(context: Context) : View(context) {
         n < 1_000_000L -> String.format(Locale.US, "%.1fK", n / 1_000.0)
         n < 1_000_000_000L -> String.format(Locale.US, "%.2fM", n / 1_000_000.0)
         else -> String.format(Locale.US, "%.2fB", n / 1_000_000_000.0)
+    }
+
+    companion object {
+        private val PAT_LINES = arrayOf("Hehe~", "Hehe, enak~", "Elus lagi dong~")
+        private val HAIR_LINES = arrayOf("Eh?! Rambutku!", "Jangan ditarik~", "Kyaa!")
+        private val CHEEK_LINES = arrayOf("M-malu ah...", "Ih, pipiku!", "Jangan dicubit~")
+        private val BODY_LINES = arrayOf("Makasih!", "Hihi, lagi!", "Semangat!")
+        private val UPGRADE_LINES = arrayOf("Yay! Makin kuat!", "Asyik, upgrade!")
+        private val IDLE_LINES = listOf(
+            "Ketuk aku dong~" to Character.Mood.HAPPY,
+            "Ayo kumpulkan koin!" to Character.Mood.HAPPY,
+            "Bosen nih..." to Character.Mood.POUT,
+            "Halo? Masih di sana?" to Character.Mood.SURPRISED,
+        )
     }
 }
