@@ -22,12 +22,15 @@ import kotlin.random.Random
 
 /**
  * Seluruh game digambar di satu View:
- * - karakter dari 22 layer PNG (koordinat asli kanvas 1024x1024) yang digerakkan lewat Matrix,
+ * - karakter dari rangkaian gambar gerakan di panggung 1800x1300 (lihat Character),
  * - penghitung koin di atas, tombol upgrade di bawah, dan efek hati/koin saat diketuk.
  */
 class GameView(context: Context) : View(context) {
 
-    private val character = Character(context)
+    private val character = Character(context).apply {
+        preload(Character.IDLE)
+        preload("p_melambai", 12)
+    }
 
     // ---------- Data game ----------
 
@@ -56,7 +59,9 @@ class GameView(context: Context) : View(context) {
     private var lastInteraction = 0f    // detik, ketukan terakhir
     private var lastIdleLine = 0f
     private var greeted = false
-    private var nextIdleWave = 35f
+    private var nextIdleWave = 70f
+    private var nextActivity = 14f
+    private var activityTurn = 0
     private val anchor = FloatArray(2)
 
     // ---------- Partikel ----------
@@ -82,9 +87,9 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Tata letak ----------
 
-    private var charScale = 1f
-    private var charLeft = 0f
-    private var charTop = 0f
+    private var stageScale = 1f   // panggung 1800x1300 ke layar
+    private var stageX = 0f
+    private var stageY = 0f
     private val hudRect = RectF()
     private val buttonRect = RectF()
     private var buttonPressed = false
@@ -143,18 +148,17 @@ class GameView(context: Context) : View(context) {
         buttonRect.set(margin, hf - btnH - hf * 0.04f, wf - margin, hf - hf * 0.04f)
 
         val areaTop = hudRect.bottom + hf * 0.01f
-        val areaBottom = buttonRect.top - hf * 0.01f
+        val areaBottom = buttonRect.top - hf * 0.015f
         val areaH = areaBottom - areaTop
-        // Bagian bawah karakter (rok terpotong) disembunyikan di balik tombol.
-        val under = btnH * 0.5f
-        charScale = min(wf * 1.3f / 1024f, (areaH + under) / 1024f)
-        charLeft = (wf - 1024f * charScale) / 2f
-        charTop = areaBottom + under - 1024f * charScale
+        // Lebar 1300 di tengah panggung muat di layar, tinggi badan (sekitar 1170) muat di antara HUD dan tombol.
+        stageScale = min(wf / 1300f, areaH * 0.9f / 1170f)
+        stageX = wf / 2f - 900f * stageScale
+        stageY = areaBottom - 1272f * stageScale
 
         val cx = wf / 2f
-        val cy = charTop + 420f * charScale
+        val cy = stageY + 650f * stageScale
         glowPaint.shader = RadialGradient(
-            cx, cy, 520f * charScale,
+            cx, cy, 620f * stageScale,
             Color.argb(170, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP
         )
 
@@ -181,7 +185,7 @@ class GameView(context: Context) : View(context) {
         update(t, dt)
 
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawCircle(width / 2f, charTop + 420f * charScale, 520f * charScale, glowPaint)
+        canvas.drawCircle(width / 2f, stageY + 650f * stageScale, 620f * stageScale, glowPaint)
 
         drawCharacter(canvas)
         drawParticles(canvas)
@@ -193,7 +197,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun update(t: Float, dt: Float) {
-        character.update(t, dt)
+        character.update(t)
         updateChatter(t)
         buttonFlash = (buttonFlash - dt * 3f).coerceAtLeast(0f)
         shakeButton = (shakeButton - dt * 3f).coerceAtLeast(0f)
@@ -214,18 +218,23 @@ class GameView(context: Context) : View(context) {
         }
     }
 
-    /** Sapaan saat dibuka, celoteh saat lama tidak diketuk, dan lambaian sesekali. */
+    /** Sapaan saat dibuka, celoteh saat lama tidak diketuk, dan kegiatan sendiri saat dibiarkan. */
     private fun updateChatter(t: Float) {
         if (!greeted && t > 0.5f) {
             greeted = true
             lastInteraction = t
             character.wave()
-            character.setMood(Character.Mood.HAPPY, 2.2f)
             character.say(if (totalTaps == 0L) "Halo! Ayo main bareng!" else "Halo, selamat datang lagi!", 2.6f)
             lastIdleLine = t
         }
         val idle = t - lastInteraction
-        if (idle > 9f && t - lastIdleLine > 9f && !character.isTalking) {
+        if (idle > 12f && t > nextActivity && character.isIdle && !character.isTalking) {
+            startActivity()
+            nextActivity = t + 30f + Random.nextFloat() * 15f
+            lastIdleLine = t
+            return
+        }
+        if (idle > 9f && t - lastIdleLine > 9f && character.canReact && !character.isTalking) {
             lastIdleLine = t
             if (coins >= upgradeCost) {
                 character.setMood(Character.Mood.HAPPY, 2f)
@@ -236,17 +245,48 @@ class GameView(context: Context) : View(context) {
                 character.say(line)
             }
         }
-        if (t > nextIdleWave && idle > 5f && !character.isTalking) {
-            nextIdleWave = t + 35f + Random.nextFloat() * 20f
+        if (t > nextIdleWave && idle > 5f && character.canReact && !character.isTalking) {
+            nextIdleWave = t + 60f + Random.nextFloat() * 30f
             lastIdleLine = t
             character.wave()
-            character.setMood(Character.Mood.HAPPY, 2f)
             character.say("Halo~ masih di sini?", 2.4f)
         }
     }
 
+    /** Kegiatan bergantian: jalan, duduk di kursi, lari, ganti baju di balik tirai, berpose. */
+    private fun startActivity() {
+        val turn = activityTurn++ % 6
+        when (turn) {
+            0 -> {
+                character.play("w_kanan")
+                character.say("Jalan-jalan dulu ah~", 2f)
+            }
+            1 -> {
+                val seated = Character.SEATED.toMutableList().apply { shuffle() }.take(2)
+                character.play("x_kekanan", "c_dorong", "c_putar", "c_duduk", seated[0], seated[1], "c_berdiri", "r_darikiri")
+                character.say("Duduk dulu ah~", 2f)
+            }
+            2 -> {
+                character.play("w_kiri")
+                character.say("Ke sana sebentar~", 2f)
+            }
+            3 -> {
+                character.play("x_kekiri", "t_jalan", "t_tongkat", "t_tirai", "t_masuk", "t_keluar", "r_darikanan")
+                character.say("Aku ganti baju dulu ya~", 2.2f)
+            }
+            4 -> {
+                character.play("w_lari")
+                character.say("Lari sebentar!", 1.8f)
+            }
+            else -> {
+                character.pose(Character.POSES[Random.nextInt(Character.POSES.size)])
+                character.say(pick(BODY_LINES), 1.8f)
+            }
+        }
+    }
+
     private fun drawCharacter(canvas: Canvas) {
-        character.draw(canvas, charScale, charLeft, charTop)
+        character.draw(canvas, stageScale, stageX, stageY)
     }
 
     private fun drawSpeech(canvas: Canvas) {
@@ -254,6 +294,8 @@ class GameView(context: Context) : View(context) {
         val a = character.speechAlpha()
         if (a <= 0f) return
         character.speechAnchor(anchor)
+        anchor[0] = stageX + anchor[0] * stageScale
+        anchor[1] = (stageY + anchor[1] * stageScale).coerceAtLeast(hudRect.bottom + width * 0.25f)
         val pad = bubbleText.textSize * 0.6f
         val tw = bubbleText.measureText(text)
         val bw = tw + pad * 2f
@@ -405,29 +447,25 @@ class GameView(context: Context) : View(context) {
         val t = character.time
         lastInteraction = t
 
-        // Titik ketukan dalam koordinat kanvas 1024 untuk menentukan bagian tubuh.
-        val area = character.areaAt((x - charLeft) / charScale, (y - charTop) / charScale)
+        // Titik ketukan dalam koordinat panggung untuk menentukan bagian tubuh.
+        val area = character.areaAt((x - stageX) / stageScale, (y - stageY) / stageScale)
         val canTalk = !character.isTalking || t - lastLineTime > 1.2f
         when (area) {
             Character.Area.HEAD -> {
                 character.pat()
                 if (canTalk) speak(pick(PAT_LINES))
             }
-            Character.Area.HAIR -> {
-                character.ruffleHair()
-                if (canTalk) speak(pick(HAIR_LINES))
-            }
-            Character.Area.CHEEK -> {
-                character.blushCheeks()
-                if (canTalk) speak(pick(CHEEK_LINES))
-            }
             Character.Area.BODY -> {
                 character.bounce()
-                if (!character.isTalking && Random.nextFloat() < 0.2f) {
+                if (character.canReact && Random.nextFloat() < 0.12f) {
+                    character.pose(Character.POSES[Random.nextInt(Character.POSES.size)])
+                    speak(pick(BODY_LINES))
+                } else if (!character.isTalking && Random.nextFloat() < 0.15f) {
                     character.setMood(Character.Mood.HAPPY, 1f)
                     speak(pick(BODY_LINES))
                 }
             }
+            Character.Area.NONE -> {}
         }
 
         val u = width / 1080f
@@ -435,7 +473,7 @@ class GameView(context: Context) : View(context) {
             Particle(x, y - 40f * u, 0f, -260f * u, 0.9f, 0f, false, "+${formatNumber(gain)}",
                 Color.rgb(255, 205, 50), 0f)
         )
-        repeat(if (area == Character.Area.BODY) 2 else 1) {
+        repeat(if (area == Character.Area.NONE) 1 else 2) {
             particles.add(
                 Particle(
                     x + (Random.nextFloat() - 0.5f) * 80f * u, y,
@@ -489,9 +527,7 @@ class GameView(context: Context) : View(context) {
     }
 
     companion object {
-        private val PAT_LINES = arrayOf("Hehe~", "Hehe, enak~", "Elus lagi dong~")
-        private val HAIR_LINES = arrayOf("Eh?! Rambutku!", "Jangan ditarik~", "Kyaa!")
-        private val CHEEK_LINES = arrayOf("M-malu ah...", "Ih, pipiku!", "Jangan dicubit~")
+        private val PAT_LINES = arrayOf("Hehe~", "M-malu ah...", "Elus lagi dong~")
         private val BODY_LINES = arrayOf("Makasih!", "Hihi, lagi!", "Semangat!")
         private val UPGRADE_LINES = arrayOf("Yay! Makin kuat!", "Asyik, upgrade!")
         private val IDLE_LINES = listOf(
