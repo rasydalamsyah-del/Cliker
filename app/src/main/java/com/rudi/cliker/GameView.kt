@@ -16,14 +16,14 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
 /**
  * Seluruh game digambar di satu View:
  * - karakter dari rangkaian gambar gerakan di panggung 1800x1300 (lihat Character),
- * - penghitung koin di atas, tombol upgrade di bawah, dan efek hati/koin saat diketuk.
+ * - koin di atas, tiga tombol di bawah (upgrade ketukan, toko, skill),
+ * - layar toko dan skill sebagai panel di atas panggung, serta efek hati dan koin saat diketuk.
  */
 class GameView(context: Context) : View(context) {
 
@@ -34,29 +34,19 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Data game ----------
 
-    private val prefs = context.getSharedPreferences("cliker", Context.MODE_PRIVATE)
-    private var coins: Long = prefs.getLong("coins", 0L)
-    private var level: Int = prefs.getInt("level", 0)
-    private var totalTaps: Long = prefs.getLong("taps", 0L)
+    private val progress = Progress(context.getSharedPreferences("cliker", Context.MODE_PRIVATE))
+    private val coins: Long get() = progress.coins
+    private var offlineGain = progress.offlineEarnings(System.currentTimeMillis()).also { progress.coins += it }
 
-    private val perTap: Long get() = 1L + level
-    private val upgradeCost: Long get() = (10.0 * 1.55.pow(level)).toLong()
+    fun save() = progress.save(System.currentTimeMillis())
 
-    fun save() {
-        prefs.edit()
-            .putLong("coins", coins)
-            .putInt("level", level)
-            .putLong("taps", totalTaps)
-            .apply()
-    }
-
-    // ---------- Waktu & animasi ----------
+    // ---------- Waktu ----------
 
     private val startNanos = System.nanoTime()
     private var lastNanos = startNanos
     private var lastSave = 0f
 
-    private var lastInteraction = 0f    // detik, ketukan terakhir
+    private var lastInteraction = 0f
     private var lastIdleLine = 0f
     private var greeted = false
     private var nextIdleWave = 70f
@@ -91,14 +81,31 @@ class GameView(context: Context) : View(context) {
     private var stageX = 0f
     private var stageY = 0f
     private val hudRect = RectF()
-    private val buttonRect = RectF()
-    private var buttonPressed = false
+    private val tapBtn = RectF()
+    private val shopBtn = RectF()
+    private val skillBtn = RectF()
+    private var pressed = 0          // 1 ketukan, 2 toko, 3 skill
     private var buttonFlash = 0f
     private var shakeButton = 0f
 
+    private enum class Panel { NONE, SHOP, SKILL }
+    private var panel = Panel.NONE
+    private val panelRect = RectF()
+    private val closeRect = RectF()
+    private val rowRects = ArrayList<RectF>()
+    private val rowBtnRects = ArrayList<RectF>()
+    private var rowFlash = -1
+    private var scrollY = 0f
+    private var maxScroll = 0f
+    private var dragY = 0f
+    private var dragMoved = 0f
+    private var dragging = false
+    private var listTop = 0f
+    private var rowFlashT = 0f
+
     private val bgPaint = Paint()
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255) }
+    private val hudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255) }
     private val coinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 196, 40) }
     private val coinEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(214, 140, 10); style = Paint.Style.STROKE
@@ -119,7 +126,6 @@ class GameView(context: Context) : View(context) {
         typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
         style = Paint.Style.STROKE; color = Color.rgb(120, 60, 0)
     }
-
     private val bubbleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val bubbleEdge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.rgb(170, 130, 235); style = Paint.Style.STROKE
@@ -129,6 +135,17 @@ class GameView(context: Context) : View(context) {
     }
     private val bubbleRect = RectF()
     private val tail = Path()
+
+    private val dimPaint = Paint().apply { color = Color.argb(110, 40, 20, 70) }
+    private val sheetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(248, 255, 255, 255) }
+    private val rowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(70, 50, 110); typeface = Typeface.DEFAULT_BOLD
+    }
+    private val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(70, 50, 110); typeface = Typeface.DEFAULT_BOLD
+    }
+    private val descPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(120, 100, 160) }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -144,33 +161,43 @@ class GameView(context: Context) : View(context) {
         val hudH = hf * 0.085f
         hudRect.set(margin, hf * 0.04f, wf - margin, hf * 0.04f + hudH)
 
-        val btnH = hf * 0.11f
-        buttonRect.set(margin, hf - btnH - hf * 0.04f, wf - margin, hf - hf * 0.04f)
+        val btnH = hf * 0.1f
+        val bTop = hf - btnH - hf * 0.035f
+        val gap = wf * 0.025f
+        val inner = wf - margin * 2f - gap * 2f
+        tapBtn.set(margin, bTop, margin + inner * 0.5f, bTop + btnH)
+        shopBtn.set(tapBtn.right + gap, bTop, tapBtn.right + gap + inner * 0.25f, bTop + btnH)
+        skillBtn.set(shopBtn.right + gap, bTop, wf - margin, bTop + btnH)
 
         val areaTop = hudRect.bottom + hf * 0.01f
-        val areaBottom = buttonRect.top - hf * 0.015f
+        val areaBottom = bTop - hf * 0.015f
         val areaH = areaBottom - areaTop
         // Lebar 1300 di tengah panggung muat di layar, tinggi badan (sekitar 1170) muat di antara HUD dan tombol.
         stageScale = min(wf / 1300f, areaH * 0.9f / 1170f)
         stageX = wf / 2f - 900f * stageScale
         stageY = areaBottom - 1272f * stageScale
 
-        val cx = wf / 2f
-        val cy = stageY + 650f * stageScale
         glowPaint.shader = RadialGradient(
-            cx, cy, 620f * stageScale,
+            wf / 2f, stageY + 650f * stageScale, 620f * stageScale,
             Color.argb(170, 255, 255, 255), Color.argb(0, 255, 255, 255), Shader.TileMode.CLAMP
         )
 
+        panelRect.set(margin * 0.6f, hudRect.bottom + hf * 0.02f, wf - margin * 0.6f, bTop - hf * 0.02f)
+        val cs = hf * 0.05f
+        closeRect.set(panelRect.right - cs * 1.3f, panelRect.top + cs * 0.3f, panelRect.right - cs * 0.3f, panelRect.top + cs * 1.3f)
+
         textPaint.textSize = hudH * 0.42f
         subTextPaint.textSize = hudH * 0.24f
-        buttonTextPaint.textSize = btnH * 0.26f
+        buttonTextPaint.textSize = btnH * 0.24f
         floatTextPaint.textSize = wf * 0.06f
         floatStrokePaint.textSize = wf * 0.06f
         floatStrokePaint.strokeWidth = wf * 0.008f
         coinEdgePaint.strokeWidth = hudH * 0.04f
         bubbleText.textSize = wf * 0.05f
         bubbleEdge.strokeWidth = wf * 0.006f
+        titlePaint.textSize = wf * 0.065f
+        namePaint.textSize = wf * 0.045f
+        descPaint.textSize = wf * 0.032f
     }
 
     // ---------- Gambar ----------
@@ -187,21 +214,22 @@ class GameView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         canvas.drawCircle(width / 2f, stageY + 650f * stageScale, 620f * stageScale, glowPaint)
 
-        drawCharacter(canvas)
+        character.draw(canvas, stageScale, stageX, stageY)
         drawParticles(canvas)
         drawSpeech(canvas)
         drawHud(canvas)
-        drawButton(canvas)
+        drawButtons(canvas)
+        if (panel != Panel.NONE) drawPanel(canvas, t)
 
         postInvalidateOnAnimation()
     }
 
     private fun update(t: Float, dt: Float) {
         character.update(t)
+        progress.addPassive(dt.toDouble())
         updateChatter(t)
         buttonFlash = (buttonFlash - dt * 3f).coerceAtLeast(0f)
         shakeButton = (shakeButton - dt * 3f).coerceAtLeast(0f)
-
         val it = particles.iterator()
         while (it.hasNext()) {
             val p = it.next()
@@ -211,7 +239,6 @@ class GameView(context: Context) : View(context) {
             p.vy += (if (p.heart) -60f else 900f) * dt * (width / 1080f)
             if (p.age >= p.life) it.remove()
         }
-
         if (t - lastSave > 5f) {
             lastSave = t
             save()
@@ -224,9 +251,15 @@ class GameView(context: Context) : View(context) {
             greeted = true
             lastInteraction = t
             character.wave()
-            character.say(if (totalTaps == 0L) "Halo! Ayo main bareng!" else "Halo, selamat datang lagi!", 2.6f)
+            val line = when {
+                offlineGain > 0 -> "Aku dapat ${formatNumber(offlineGain)} koin waktu kamu pergi!"
+                progress.totalTaps == 0L -> "Halo! Ayo main bareng!"
+                else -> "Halo, selamat datang lagi!"
+            }
+            character.say(line, 3f)
             lastIdleLine = t
         }
+        if (panel != Panel.NONE) return
         val idle = t - lastInteraction
         if (idle > 12f && t > nextActivity && character.isIdle && !character.isTalking) {
             startActivity()
@@ -236,9 +269,12 @@ class GameView(context: Context) : View(context) {
         }
         if (idle > 9f && t - lastIdleLine > 9f && character.canReact && !character.isTalking) {
             lastIdleLine = t
-            if (coins >= upgradeCost) {
+            if (coins >= progress.tapUpgradeCost) {
                 character.setMood(Character.Mood.HAPPY, 2f)
                 character.say("Koinnya cukup buat upgrade!")
+            } else if (!progress.owns("kursi") && coins >= 150) {
+                character.setMood(Character.Mood.HAPPY, 2f)
+                character.say("Belikan aku kursi dong~")
             } else {
                 val (line, mood) = IDLE_LINES[Random.nextInt(IDLE_LINES.size)]
                 character.setMood(mood, 2f)
@@ -253,31 +289,37 @@ class GameView(context: Context) : View(context) {
         }
     }
 
-    /** Kegiatan bergantian: jalan, duduk di kursi, lari, ganti baju di balik tirai, berpose. */
+    // ---------- Kegiatan ----------
+
+    private fun chairScene(vararg seated: String) {
+        character.play("x_kekanan", "c_dorong", "c_putar", "c_duduk", *seated, "c_berdiri", "r_darikiri")
+    }
+
+    private fun curtainScene() {
+        character.play("x_kekiri", "t_jalan", "t_tongkat", "t_tirai", "t_masuk", "t_keluar", "r_darikanan")
+    }
+
+    /** Kegiatan bergantian. Kursi, lari, dan tirai hanya muncul kalau barangnya sudah dibeli. */
     private fun startActivity() {
-        val turn = activityTurn++ % 6
+        val list = ArrayList<Int>()
+        list.add(0); list.add(2); list.add(5)
+        if (progress.owns("kursi")) list.add(1)
+        if (progress.owns("tirai")) list.add(3)
+        if (progress.owns("sepatu")) list.add(4)
+        list.sort()
+        val turn = list[activityTurn++ % list.size]
         when (turn) {
-            0 -> {
-                character.play("w_kanan")
-                character.say("Jalan-jalan dulu ah~", 2f)
-            }
+            0 -> { character.play("w_kanan"); character.say("Jalan-jalan dulu ah~", 2f) }
             1 -> {
-                val seated = Character.SEATED.toMutableList().apply { shuffle() }.take(2)
-                character.play("x_kekanan", "c_dorong", "c_putar", "c_duduk", seated[0], seated[1], "c_berdiri", "r_darikiri")
+                val pool = Character.SEATED.toMutableList()
+                if (progress.level("baca") == 0) pool.remove("c_baca")
+                pool.shuffle()
+                chairScene(pool[0], pool[1])
                 character.say("Duduk dulu ah~", 2f)
             }
-            2 -> {
-                character.play("w_kiri")
-                character.say("Ke sana sebentar~", 2f)
-            }
-            3 -> {
-                character.play("x_kekiri", "t_jalan", "t_tongkat", "t_tirai", "t_masuk", "t_keluar", "r_darikanan")
-                character.say("Aku ganti baju dulu ya~", 2.2f)
-            }
-            4 -> {
-                character.play("w_lari")
-                character.say("Lari sebentar!", 1.8f)
-            }
+            2 -> { character.play("w_kiri"); character.say("Ke sana sebentar~", 2f) }
+            3 -> { curtainScene(); character.say("Aku ganti baju dulu ya~", 2.2f) }
+            4 -> { character.play("w_lari"); character.say("Lari sebentar!", 1.8f) }
             else -> {
                 character.pose(Character.POSES[Random.nextInt(Character.POSES.size)])
                 character.say(pick(BODY_LINES), 1.8f)
@@ -285,9 +327,7 @@ class GameView(context: Context) : View(context) {
         }
     }
 
-    private fun drawCharacter(canvas: Canvas) {
-        character.draw(canvas, stageScale, stageX, stageY)
-    }
+    // ---------- Gambar: gelembung, partikel, HUD, tombol ----------
 
     private fun drawSpeech(canvas: Canvas) {
         val text = character.speech ?: return
@@ -301,10 +341,8 @@ class GameView(context: Context) : View(context) {
         val bw = tw + pad * 2f
         val bh = bubbleText.textSize + pad * 1.6f
         val margin = width * 0.04f
-        var left = anchor[0] - bw * 0.2f
-        left = left.coerceIn(margin, width - margin - bw)
-        var top = anchor[1] - bh - bh * 0.6f
-        top = top.coerceAtLeast(hudRect.bottom + margin * 0.5f)
+        val left = (anchor[0] - bw * 0.2f).coerceIn(margin, (width - margin - bw).coerceAtLeast(margin))
+        val top = (anchor[1] - bh - bh * 0.6f).coerceAtLeast(hudRect.bottom + margin * 0.5f)
         val pop = 0.85f + 0.15f * a
         canvas.save()
         canvas.scale(pop, pop, anchor[0], anchor[1])
@@ -360,8 +398,7 @@ class GameView(context: Context) : View(context) {
 
     private fun drawHud(canvas: Canvas) {
         val r = hudRect.height() / 2f
-        canvas.drawRoundRect(hudRect, r, r, panelPaint)
-
+        canvas.drawRoundRect(hudRect, r, r, hudPaint)
         val cx = hudRect.left + r
         val cy = hudRect.centerY()
         val cr = r * 0.62f
@@ -375,38 +412,209 @@ class GameView(context: Context) : View(context) {
         textPaint.color = Color.rgb(70, 50, 110)
         val tx = hudRect.left + r * 2f
         canvas.drawText(formatNumber(coins), tx, cy + textPaint.textSize * 0.1f, textPaint)
-        canvas.drawText("+${formatNumber(perTap)} per ketuk", tx, cy + r * 0.72f, subTextPaint)
+        canvas.drawText("+${formatNumber(progress.perTap)} per ketuk", tx, cy + r * 0.72f, subTextPaint)
 
         subTextPaint.textAlign = Paint.Align.RIGHT
-        canvas.drawText("Ketukan: ${formatNumber(totalTaps)}", hudRect.right - r * 0.7f, cy + r * 0.72f, subTextPaint)
+        val right = if (progress.perSecond > 0) "+${formatNumber(progress.perSecond)} per detik"
+        else "Ketukan: ${formatNumber(progress.totalTaps)}"
+        canvas.drawText(right, hudRect.right - r * 0.7f, cy + r * 0.72f, subTextPaint)
         subTextPaint.textAlign = Paint.Align.LEFT
     }
 
-    private fun drawButton(canvas: Canvas) {
-        val canBuy = coins >= upgradeCost
+    private fun drawButtons(canvas: Canvas) {
+        val canBuy = coins >= progress.tapUpgradeCost
         val shift = if (shakeButton > 0f) sin(shakeButton * 40f) * width * 0.012f * shakeButton else 0f
         canvas.save()
-        canvas.translate(shift, if (buttonPressed) buttonRect.height() * 0.04f else 0f)
-
-        val r = buttonRect.height() * 0.32f
+        canvas.translate(shift, if (pressed == 1) tapBtn.height() * 0.04f else 0f)
+        val r = tapBtn.height() * 0.3f
         buttonPaint.color = if (canBuy) Color.rgb(140, 92, 230) else Color.rgb(170, 160, 190)
-        canvas.drawRoundRect(buttonRect, r, r, buttonPaint)
+        canvas.drawRoundRect(tapBtn, r, r, buttonPaint)
         if (buttonFlash > 0f) {
             buttonPaint.color = Color.argb((buttonFlash * 160).toInt(), 255, 255, 255)
-            canvas.drawRoundRect(buttonRect, r, r, buttonPaint)
+            canvas.drawRoundRect(tapBtn, r, r, buttonPaint)
         }
-
-        val cx = buttonRect.centerX()
-        val h = buttonRect.height()
-        canvas.drawText("UPGRADE KETUKAN  Lv.${level + 1}", cx, buttonRect.top + h * 0.43f, buttonTextPaint)
+        val h = tapBtn.height()
+        canvas.drawText("KETUKAN Lv.${progress.tapLevel + 1}", tapBtn.centerX(), tapBtn.top + h * 0.45f, buttonTextPaint)
         val old = buttonTextPaint.textSize
-        buttonTextPaint.textSize = old * 0.75f
-        canvas.drawText(
-            "Biaya ${formatNumber(upgradeCost)} koin  →  +${formatNumber(perTap + 1)} per ketuk",
-            cx, buttonRect.top + h * 0.75f, buttonTextPaint
-        )
+        buttonTextPaint.textSize = old * 0.78f
+        canvas.drawText("${formatNumber(progress.tapUpgradeCost)} koin", tapBtn.centerX(), tapBtn.top + h * 0.76f, buttonTextPaint)
         buttonTextPaint.textSize = old
         canvas.restore()
+
+        drawSmallButton(canvas, shopBtn, "TOKO", Color.rgb(236, 120, 160), pressed == 2, shopHasNew())
+        drawSmallButton(canvas, skillBtn, "SKILL", Color.rgb(90, 160, 220), pressed == 3, skillHasNew())
+    }
+
+    private fun drawSmallButton(canvas: Canvas, rect: RectF, label: String, color: Int, down: Boolean, dot: Boolean) {
+        canvas.save()
+        canvas.translate(0f, if (down) rect.height() * 0.04f else 0f)
+        val r = rect.height() * 0.3f
+        buttonPaint.color = color
+        canvas.drawRoundRect(rect, r, r, buttonPaint)
+        canvas.drawText(label, rect.centerX(), rect.centerY() + buttonTextPaint.textSize * 0.36f, buttonTextPaint)
+        if (dot) {
+            buttonPaint.color = Color.rgb(255, 220, 60)
+            canvas.drawCircle(rect.right - r * 0.6f, rect.top + r * 0.6f, r * 0.32f, buttonPaint)
+        }
+        canvas.restore()
+    }
+
+    private fun shopHasNew() = Progress.ITEMS.any { it.ready && !progress.owns(it.id) && coins >= it.price }
+    private fun skillHasNew() = Progress.SKILLS.any {
+        !progress.skillLocked(it) && progress.level(it.id) < it.maxLevel && coins >= it.cost(progress.level(it.id))
+    }
+
+    // ---------- Panel toko dan skill ----------
+
+    private class Row(val name: String, val desc: String, val button: String, val state: Int) // 0 bisa beli, 1 kurang koin, 2 terkunci atau segera, 3 sudah punya
+
+    private fun rows(): List<Row> = if (panel == Panel.SHOP) {
+        Progress.ITEMS.map {
+            when {
+                !it.ready -> Row(it.name, it.desc, "Segera", 2)
+                progress.owns(it.id) -> Row(it.name, it.desc, "Dimiliki", 3)
+                else -> Row(it.name, it.desc, formatNumber(it.price), if (coins >= it.price) 0 else 1)
+            }
+        }
+    } else {
+        Progress.SKILLS.map {
+            val lv = progress.level(it.id)
+            val name = "${it.name}  Lv.$lv"
+            val need = Progress.ITEMS.firstOrNull { i -> i.id == it.needs }?.name ?: ""
+            when {
+                !it.ready -> Row(name, it.desc, "Segera", 2)
+                progress.skillLocked(it) -> Row(name, "Perlu $need dulu", "Terkunci", 2)
+                lv >= it.maxLevel -> Row(name, it.desc, "Maks", 3)
+                else -> { val c = it.cost(lv); Row(name, it.desc, formatNumber(c), if (coins >= c) 0 else 1) }
+            }
+        }
+    }
+
+    private fun drawPanel(canvas: Canvas, t: Float) {
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
+        val pr = width * 0.05f
+        canvas.drawRoundRect(panelRect, pr, pr, sheetPaint)
+        val pad = width * 0.045f
+        titlePaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(if (panel == Panel.SHOP) "Toko" else "Skill", panelRect.left + pad, panelRect.top + pad + titlePaint.textSize * 0.8f, titlePaint)
+        // tombol tutup
+        buttonPaint.color = Color.rgb(200, 190, 225)
+        canvas.drawCircle(closeRect.centerX(), closeRect.centerY(), closeRect.width() / 2f, buttonPaint)
+        canvas.drawText("X", closeRect.centerX(), closeRect.centerY() + buttonTextPaint.textSize * 0.36f, buttonTextPaint)
+
+        val list = rows()
+        listTop = panelRect.top + pad * 1.6f + titlePaint.textSize
+        val listBottom = panelRect.bottom - pad * 0.6f
+        val rowGap = width * 0.02f
+        val rowH = height * 0.085f
+        maxScroll = (list.size * (rowH + rowGap) - (listBottom - listTop)).coerceAtLeast(0f)
+        scrollY = scrollY.coerceIn(0f, maxScroll)
+        canvas.save()
+        canvas.clipRect(panelRect.left, listTop, panelRect.right, listBottom)
+        rowRects.clear(); rowBtnRects.clear()
+        for ((i, row) in list.withIndex()) {
+            val y = listTop + i * (rowH + rowGap) - scrollY
+            val rr = RectF(panelRect.left + pad * 0.6f, y, panelRect.right - pad * 0.6f, y + rowH)
+            rowPaint.color = if (row.state == 3) Color.rgb(232, 246, 236) else Color.rgb(244, 240, 252)
+            canvas.drawRoundRect(rr, rowH * 0.25f, rowH * 0.25f, rowPaint)
+            val bw = rr.width() * 0.28f
+            val br = RectF(rr.right - bw - rowH * 0.15f, rr.top + rowH * 0.18f, rr.right - rowH * 0.15f, rr.bottom - rowH * 0.18f)
+            rowRects.add(rr); rowBtnRects.add(br)
+            namePaint.textSize = width * 0.042f
+            namePaint.alpha = if (row.state == 2) 140 else 255
+            descPaint.alpha = if (row.state == 2) 140 else 255
+            val tx = rr.left + rowH * 0.25f
+            val maxW = br.left - tx - rowH * 0.15f
+            canvas.drawText(fit(row.name, namePaint, maxW), tx, rr.top + rowH * 0.42f, namePaint)
+            canvas.drawText(fit(row.desc, descPaint, maxW), tx, rr.top + rowH * 0.75f, descPaint)
+            buttonPaint.color = when (row.state) {
+                0 -> Color.rgb(140, 92, 230)
+                1 -> Color.rgb(180, 170, 200)
+                2 -> Color.rgb(205, 200, 215)
+                else -> Color.rgb(110, 190, 130)
+            }
+            canvas.drawRoundRect(br, br.height() * 0.4f, br.height() * 0.4f, buttonPaint)
+            if (i == rowFlash && t - rowFlashT < 0.4f) {
+                buttonPaint.color = Color.argb(((0.4f - (t - rowFlashT)) / 0.4f * 180).toInt(), 255, 255, 255)
+                canvas.drawRoundRect(br, br.height() * 0.4f, br.height() * 0.4f, buttonPaint)
+            }
+            val old = buttonTextPaint.textSize
+            buttonTextPaint.textSize = width * 0.036f
+            canvas.drawText(row.button, br.centerX(), br.centerY() + buttonTextPaint.textSize * 0.36f, buttonTextPaint)
+            buttonTextPaint.textSize = old
+        }
+        canvas.restore()
+        if (maxScroll > 0f) {
+            // garis kecil di kanan sebagai tanda daftar bisa digeser
+            val trackH = listBottom - listTop
+            val barH = trackH * trackH / (trackH + maxScroll)
+            val barY = listTop + (trackH - barH) * (scrollY / maxScroll)
+            buttonPaint.color = Color.rgb(200, 190, 225)
+            canvas.drawRoundRect(panelRect.right - pad * 0.45f, barY, panelRect.right - pad * 0.25f, barY + barH, pad, pad, buttonPaint)
+        }
+    }
+
+    private fun fit(text: String, paint: Paint, maxW: Float): String {
+        if (paint.measureText(text) <= maxW) return text
+        var s = text
+        while (s.length > 1 && paint.measureText("$s...") > maxW) s = s.dropLast(1)
+        return "$s..."
+    }
+
+    private fun onPanelTap(x: Float, y: Float) {
+        if (closeRect.contains(x, y) || !panelRect.contains(x, y)) {
+            panel = Panel.NONE
+            return
+        }
+        if (y < listTop || y > panelRect.bottom - width * 0.03f) return
+        val i = rowBtnRects.indexOfFirst { it.contains(x, y) }.takeIf { it >= 0 }
+            ?: rowRects.indexOfFirst { it.contains(x, y) }.takeIf { it >= 0 } ?: return
+        rowFlash = i; rowFlashT = character.time
+        lastInteraction = character.time
+        if (panel == Panel.SHOP) buyItem(Progress.ITEMS[i]) else buySkill(Progress.SKILLS[i])
+    }
+
+    private fun buyItem(item: Item) {
+        if (!item.ready) { speak("Itu belum ada, tunggu ya~"); return }
+        if (progress.owns(item.id)) { speak("Aku sudah punya ${item.name.lowercase(Locale.ROOT)}~"); return }
+        if (!progress.buyItem(item)) { notEnough(); return }
+        save()
+        panel = Panel.NONE
+        when (item.id) {
+            "kursi" -> { chairScene("c_silang", "c_lambai"); speak("Yay, kursi baru! Makasih!", 2.4f) }
+            "sepatu" -> { character.play("w_lari"); speak("Sepatu baru! Ayo lari!", 2.2f) }
+            "tirai" -> { curtainScene(); speak("Tirai baru! Aku ganti baju ya~", 2.4f) }
+        }
+        nextActivity = character.time + 40f
+    }
+
+    private fun buySkill(s: Skill) {
+        if (!s.ready) { speak("Itu belum bisa dilatih~"); return }
+        if (progress.skillLocked(s)) {
+            val need = Progress.ITEMS.firstOrNull { it.id == s.needs }?.name ?: "barangnya"
+            speak("Aku perlu ${need.lowercase(Locale.ROOT)} dulu~"); return
+        }
+        if (!progress.buySkill(s)) {
+            if (progress.level(s.id) >= s.maxLevel) speak("Sudah paling tinggi!") else notEnough()
+            return
+        }
+        save()
+        panel = Panel.NONE
+        val lv = progress.level(s.id)
+        when (s.id) {
+            "baca" -> { chairScene("c_baca", "c_baca"); speak("Membaca Lv.$lv! Makin pintar~", 2.4f) }
+            "lari" -> { character.play("w_lari"); speak("Lari pagi Lv.$lv!", 2f) }
+            "gaya" -> {
+                if (lv == 1 || lv % 3 == 0) curtainScene() else character.pose("p_condong")
+                speak("Gaya Lv.$lv! Cantik kan?", 2.2f)
+            }
+        }
+        nextActivity = character.time + 40f
+    }
+
+    private fun notEnough() {
+        character.setMood(Character.Mood.POUT, 1.6f)
+        speak("Koinnya belum cukup...", 1.8f)
     }
 
     // ---------- Sentuhan ----------
@@ -417,20 +625,41 @@ class GameView(context: Context) : View(context) {
                 val i = event.actionIndex
                 val x = event.getX(i)
                 val y = event.getY(i)
-                if (buttonRect.contains(x, y)) {
-                    buttonPressed = true
-                } else if (y > hudRect.bottom) {
-                    onCharacterTap(x, y)
+                when {
+                    panel != Panel.NONE -> {
+                        // ketukan di panel diputuskan saat jari diangkat, supaya daftar bisa digeser
+                        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                            dragging = true; dragY = y; dragMoved = 0f
+                        }
+                    }
+                    tapBtn.contains(x, y) -> pressed = 1
+                    shopBtn.contains(x, y) -> pressed = 2
+                    skillBtn.contains(x, y) -> pressed = 3
+                    y > hudRect.bottom && y < tapBtn.top -> onCharacterTap(x, y)
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (dragging) {
+                    val dy = event.y - dragY
+                    dragY = event.y
+                    dragMoved += abs(dy)
+                    scrollY = (scrollY - dy).coerceIn(0f, maxScroll)
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (buttonPressed && buttonRect.contains(event.x, event.y)) {
-                    performClick()
-                    tryUpgrade()
+                val x = event.x; val y = event.y
+                if (dragging) {
+                    dragging = false
+                    if (dragMoved < width * 0.02f) onPanelTap(x, y)
                 }
-                buttonPressed = false
+                when (pressed) {
+                    1 -> if (tapBtn.contains(x, y)) { performClick(); tryUpgrade() }
+                    2 -> if (shopBtn.contains(x, y)) { performClick(); panel = Panel.SHOP; scrollY = 0f }
+                    3 -> if (skillBtn.contains(x, y)) { performClick(); panel = Panel.SKILL; scrollY = 0f }
+                }
+                pressed = 0
             }
-            MotionEvent.ACTION_CANCEL -> buttonPressed = false
+            MotionEvent.ACTION_CANCEL -> { pressed = 0; dragging = false }
         }
         return true
     }
@@ -441,13 +670,13 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun onCharacterTap(x: Float, y: Float) {
-        val gain = perTap
-        coins += gain
-        totalTaps++
+        val crit = Random.nextFloat() < progress.critChance
+        val gain = progress.perTap * if (crit) 5 else 1
+        progress.coins += gain
+        progress.totalTaps++
         val t = character.time
         lastInteraction = t
 
-        // Titik ketukan dalam koordinat panggung untuk menentukan bagian tubuh.
         val area = character.areaAt((x - stageX) / stageScale, (y - stageY) / stageScale)
         val canTalk = !character.isTalking || t - lastLineTime > 1.2f
         when (area) {
@@ -470,8 +699,9 @@ class GameView(context: Context) : View(context) {
 
         val u = width / 1080f
         particles.add(
-            Particle(x, y - 40f * u, 0f, -260f * u, 0.9f, 0f, false, "+${formatNumber(gain)}",
-                Color.rgb(255, 205, 50), 0f)
+            Particle(x, y - 40f * u, 0f, -260f * u, if (crit) 1.2f else 0.9f, 0f, false,
+                if (crit) "★ +${formatNumber(gain)}" else "+${formatNumber(gain)}",
+                if (crit) Color.rgb(255, 120, 200) else Color.rgb(255, 205, 50), 0f)
         )
         repeat(if (area == Character.Area.NONE) 1 else 2) {
             particles.add(
@@ -503,19 +733,15 @@ class GameView(context: Context) : View(context) {
     private fun pick(lines: Array<String>): String = lines[Random.nextInt(lines.size)]
 
     private fun tryUpgrade() {
-        val cost = upgradeCost
         lastInteraction = character.time
-        if (coins >= cost) {
-            coins -= cost
-            level++
+        if (progress.buyTapUpgrade()) {
             buttonFlash = 1f
             character.cheer()
             speak(pick(UPGRADE_LINES), 2f)
             save()
         } else {
             shakeButton = 1f
-            character.setMood(Character.Mood.POUT, 1.6f)
-            speak("Koinnya belum cukup...", 1.8f)
+            notEnough()
         }
     }
 
@@ -535,6 +761,7 @@ class GameView(context: Context) : View(context) {
             "Ayo kumpulkan koin!" to Character.Mood.HAPPY,
             "Bosen nih..." to Character.Mood.POUT,
             "Halo? Masih di sana?" to Character.Mood.SURPRISED,
+            "Cek toko yuk~" to Character.Mood.HAPPY,
         )
     }
 }
