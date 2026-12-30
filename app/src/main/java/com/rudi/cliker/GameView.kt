@@ -214,6 +214,7 @@ class GameView(context: Context) : View(context) {
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
         canvas.drawCircle(width / 2f, stageY + 650f * stageScale, 620f * stageScale, glowPaint)
 
+        character.chairShown = progress.owns("kursi")
         character.draw(canvas, stageScale, stageX, stageY)
         drawParticles(canvas)
         drawSpeech(canvas)
@@ -294,16 +295,20 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Kegiatan ----------
 
-    // Gerakan duduk di kursi dan tirai sedang dibuat dari video Gemini.
+    // Gerakan tirai sedang dibuat dari video Gemini.
     // Selama gambarnya belum ada, dia berpose atau berekspresi saja.
     private fun playOr(vararg ids: String) {
         if (!character.play(*ids) && !character.randomPose()) character.setMood(Character.Mood.HAPPY, 1.2f)
     }
 
-    // Dia keluar ke kanan, masuk lagi sambil mendorong kursi ke kiri layar, duduk, lalu menarik kursinya keluar
-    // dan kembali dari kiri. Gerakan duduk dari Gemini belum ada, jadi yang belum ada dilewati.
+    // Kursi sudah ada di kiri kamar: dia jalan ke kursi, duduk, berpose, berdiri, keluar ke kiri, lalu kembali ke tengah.
     private fun chairScene(vararg seated: String) {
-        playOr("c_dorong", "c_putar", "c_duduk", *seated, "c_berdiri", "c_tarik")
+        playOr("w_kekursi", "c_duduk", *seated, "c_berdiri", "w_kembali")
+    }
+
+    // Saat kursi baru dibeli: dia keluar ke kanan, masuk lagi mendorong kursi ke kiri kamar, memutarnya, lalu mencobanya.
+    private fun chairArrives() {
+        playOr("c_dorong", "c_putar", "c_duduk", "c_silang", "c_lambai", "c_berdiri", "w_kembali")
     }
 
     private fun curtainScene() {
@@ -596,7 +601,7 @@ class GameView(context: Context) : View(context) {
         save()
         panel = Panel.NONE
         when (item.id) {
-            "kursi" -> { chairScene("c_silang", "c_lambai"); speak("Yay, kursi baru! Makasih!", 2.4f) }
+            "kursi" -> { chairArrives(); speak("Yay, kursi baru! Makasih!", 2.4f) }
             "sepatu" -> { playOr("w_lari"); speak("Sepatu baru! Ayo lari!", 2.2f) }
             "tirai" -> { curtainScene(); speak("Tirai baru! Aku ganti baju ya~", 2.4f) }
         }

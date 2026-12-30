@@ -38,6 +38,12 @@ class Character(context: Context) {
     private val faceNames = HashMap<String, HashSet<String>>()
     /** Per pose, per tick: matriks gambar kepala ke panggung (a, b, tx, c, d, ty). */
     private val head = HashMap<String, Array<FloatArray>>()
+    /** Kursi yang tetap di kamar setelah dibeli: nomor gambar dan posisinya di panggung. */
+    private var chairIdx = -1
+    private var chairX = 0
+    private var chairY = 0
+    /** Diisi GameView: kursi sudah dibeli, jadi kursinya ada di kamar. */
+    var chairShown = false
 
     init {
         val text = assets.open("anim/clips.json").bufferedReader().use { it.readText() }
@@ -57,6 +63,9 @@ class Character(context: Context) {
                 idx[i] = e.getInt(0); xs[i] = e.getInt(1); ys[i] = e.getInt(2)
             }
             clips[id] = Clip(id, idx, xs, ys)
+        }
+        root.optJSONObject("props")?.optJSONArray("kursi")?.let {
+            chairIdx = it.getInt(0); chairX = it.getInt(1); chairY = it.getInt(2)
         }
         // Wajah ekspresi Gemini yang sudah ditempel rapi ke pose seluruh badan (melambai, condong), satu gambar kepala per tick.
         try {
@@ -336,10 +345,20 @@ class Character(context: Context) {
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val dst = RectF()
+    private val chairDst = RectF()
     private val box = RectF(700f, 100f, 1100f, 1270f)   // kotak gambar sekarang, koordinat panggung
 
     /** Panggung 1800x1300 digambar dengan skala [s], titik (0,0) panggung ada di ([ox],[oy]) layar. */
     fun draw(canvas: Canvas, s: Float, ox: Float, oy: Float) {
+        // Klip kursi (c_...) sudah berisi kursinya sendiri; di luar klip itu kursi digambar di tempatnya, di belakang dia.
+        if (chairShown && chairIdx >= 0 && !current.id.startsWith("c_")) {
+            request(chairIdx)
+            bitmap(chairIdx)?.let { cb ->
+                chairDst.set(ox + chairX * s, oy + chairY * s,
+                    ox + (chairX + frameW[chairIdx] / scale) * s, oy + (chairY + frameH[chairIdx] / scale) * s)
+                canvas.drawBitmap(cb, null, chairDst, paint)
+            }
+        }
         var k = (if (holdTick >= 0) holdTick else tick()).coerceIn(0, current.n - 1)
         var clip = current
         // Saat bicara sambil berdiri, mulut mengikuti huruf di gelembung bicara.
