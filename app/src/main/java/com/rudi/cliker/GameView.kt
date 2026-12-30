@@ -294,14 +294,16 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Kegiatan ----------
 
-    // Gerakan kursi dan tirai sedang dibuat ulang dari video Gemini.
+    // Gerakan duduk di kursi dan tirai sedang dibuat dari video Gemini.
     // Selama gambarnya belum ada, dia berpose atau berekspresi saja.
     private fun playOr(vararg ids: String) {
         if (!character.play(*ids) && !character.randomPose()) character.setMood(Character.Mood.HAPPY, 1.2f)
     }
 
+    // Dia keluar ke kanan, masuk lagi sambil mendorong kursi ke kiri layar, duduk, lalu menarik kursinya keluar
+    // dan kembali dari kiri. Gerakan duduk dari Gemini belum ada, jadi yang belum ada dilewati.
     private fun chairScene(vararg seated: String) {
-        playOr("x_kekanan", "c_dorong", "c_putar", "c_duduk", *seated, "c_berdiri", "r_darikiri")
+        playOr("c_dorong", "c_putar", "c_duduk", *seated, "c_berdiri", "c_tarik")
     }
 
     private fun curtainScene() {
