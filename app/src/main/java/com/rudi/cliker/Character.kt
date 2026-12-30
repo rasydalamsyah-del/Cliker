@@ -21,7 +21,7 @@ import kotlin.math.sin
 class Character(context: Context) {
 
     enum class Area { HEAD, BODY, NONE }
-    enum class Mood { NONE, HAPPY, SURPRISED, POUT }
+    enum class Mood { NONE, HAPPY, LAUGH, SURPRISED, POUT, SAD, ANGRY, SHY, SLEEPY, CONFUSED }
 
     private class Clip(val id: String, val idx: IntArray, val x: IntArray, val y: IntArray) {
         val n get() = idx.size
@@ -106,7 +106,7 @@ class Character(context: Context) {
 
     /** Berdiri diam di tengah (boleh sambil bicara atau berekspresi) dan siap bereaksi. */
     val canReact: Boolean
-        get() = queue.isEmpty() && (current.id == IDLE || current.id == TALK || current.id == EXPR)
+        get() = queue.isEmpty() && (current.id == IDLE || current.id == TALK || current.id == EXPR || current.id == FACES)
 
     /** Sedang diam total, tanpa bicara. */
     val isIdle: Boolean get() = queue.isEmpty() && current.id == IDLE
@@ -182,16 +182,26 @@ class Character(context: Context) {
     }
 
     fun setMood(m: Mood, duration: Float) {
-        val e = when (m) {
-            Mood.HAPPY -> EXPR_HAPPY
-            Mood.SURPRISED -> EXPR_SURPRISED
-            Mood.POUT -> EXPR_POUT
-            Mood.NONE -> return
+        if (m == Mood.NONE || !canReact) return
+        val faces = clips[FACES]
+        if (faces != null) {
+            // wajah baru buatan Rudi, urutannya sama dengan klip p_ekspresi
+            val e = when (m) {
+                Mood.HAPPY -> 0; Mood.LAUGH -> 1; Mood.SURPRISED -> 2; Mood.POUT -> 3; Mood.SAD -> 4
+                Mood.ANGRY -> 5; Mood.SHY -> 6; Mood.SLEEPY -> 7; Mood.CONFUSED -> 8; Mood.NONE -> 0
+            }
+            current = faces
+            holdTick = (3 * e + 1).coerceAtMost(faces.n - 1)
+        } else {
+            val e = when (m) {
+                Mood.HAPPY, Mood.LAUGH -> EXPR_HAPPY
+                Mood.SURPRISED, Mood.CONFUSED -> EXPR_SURPRISED
+                else -> EXPR_POUT
+            }
+            current = clips.getValue(EXPR)
+            holdTick = (6 + 9 * e + 4).coerceAtMost(current.n - 1)
         }
-        if (!canReact) return
-        current = clips.getValue(EXPR)
         clipStart = time
-        holdTick = (6 + 9 * e + 4).coerceAtMost(current.n - 1)
         holdUntil = time + duration
     }
 
@@ -307,6 +317,7 @@ class Character(context: Context) {
         const val TALK = "p_talk"
         const val EXPR = "p_expr"
         const val LIP = "p_lip"
+        const val FACES = "p_ekspresi"
         // nomor ekspresi di klip p_expr
         private const val EXPR_HAPPY = 4      // senang
         private const val EXPR_SURPRISED = 9  // terkejut

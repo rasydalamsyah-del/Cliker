@@ -251,6 +251,7 @@ class GameView(context: Context) : View(context) {
             greeted = true
             lastInteraction = t
             character.wave()
+            character.setMood(Character.Mood.HAPPY, 1f)
             val line = when {
                 offlineGain > 0 -> "Aku dapat ${formatNumber(offlineGain)} koin waktu kamu pergi!"
                 progress.totalTaps == 0L -> "Halo! Ayo main bareng!"
@@ -270,14 +271,14 @@ class GameView(context: Context) : View(context) {
         if (idle > 9f && t - lastIdleLine > 9f && character.canReact && !character.isTalking) {
             lastIdleLine = t
             if (coins >= progress.tapUpgradeCost) {
-                character.setMood(Character.Mood.HAPPY, 2f)
+                character.setMood(Character.Mood.LAUGH, 1f)
                 character.say("Koinnya cukup buat upgrade!")
             } else if (!progress.owns("kursi") && coins >= 150) {
-                character.setMood(Character.Mood.HAPPY, 2f)
+                character.setMood(Character.Mood.SHY, 1.2f)
                 character.say("Belikan aku kursi dong~")
             } else {
                 val (line, mood) = IDLE_LINES[Random.nextInt(IDLE_LINES.size)]
-                character.setMood(mood, 2f)
+                character.setMood(mood, 1.2f)
                 character.say(line)
             }
         }
@@ -575,7 +576,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun buyItem(item: Item) {
-        if (!item.ready) { speak("Itu belum ada, tunggu ya~"); return }
+        if (!item.ready) { character.setMood(Character.Mood.CONFUSED, 1f); speak("Itu belum ada, tunggu ya~"); return }
         if (progress.owns(item.id)) { speak("Aku sudah punya ${item.name.lowercase(Locale.ROOT)}~"); return }
         if (!progress.buyItem(item)) { notEnough(); return }
         save()
@@ -589,7 +590,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun buySkill(s: Skill) {
-        if (!s.ready) { speak("Itu belum bisa dilatih~"); return }
+        if (!s.ready) { character.setMood(Character.Mood.CONFUSED, 1f); speak("Itu belum bisa dilatih~"); return }
         if (progress.skillLocked(s)) {
             val need = Progress.ITEMS.firstOrNull { it.id == s.needs }?.name ?: "barangnya"
             speak("Aku perlu ${need.lowercase(Locale.ROOT)} dulu~"); return
@@ -613,7 +614,7 @@ class GameView(context: Context) : View(context) {
     }
 
     private fun notEnough() {
-        character.setMood(Character.Mood.POUT, 1.6f)
+        character.setMood(if (Random.nextBoolean()) Character.Mood.POUT else Character.Mood.SAD, 1.2f)
         speak("Koinnya belum cukup...", 1.8f)
     }
 
@@ -679,7 +680,16 @@ class GameView(context: Context) : View(context) {
 
         val area = character.areaAt((x - stageX) / stageScale, (y - stageY) / stageScale)
         val canTalk = !character.isTalking || t - lastLineTime > 1.2f
-        when (area) {
+        recentTaps.addLast(t)
+        while (recentTaps.isNotEmpty() && t - recentTaps.first() > 2f) recentTaps.removeFirst()
+        if (crit && character.canReact) {
+            character.setMood(Character.Mood.SURPRISED, 0.8f)
+            if (canTalk) speak("Wah, bintang!", 1.4f)
+        } else if (recentTaps.size >= 12 && t - lastAngry > 15f && character.canReact) {
+            lastAngry = t
+            character.setMood(Character.Mood.ANGRY, 1f)
+            speak("Pelan-pelan dong!", 1.8f)
+        } else when (area) {
             Character.Area.HEAD -> {
                 character.pat()
                 if (canTalk) speak(pick(PAT_LINES))
@@ -690,7 +700,7 @@ class GameView(context: Context) : View(context) {
                     character.pose(Character.POSES[Random.nextInt(Character.POSES.size)])
                     speak(pick(BODY_LINES))
                 } else if (!character.isTalking && Random.nextFloat() < 0.15f) {
-                    character.setMood(Character.Mood.HAPPY, 1f)
+                    character.setMood(if (Random.nextBoolean()) Character.Mood.HAPPY else Character.Mood.LAUGH, 1f)
                     speak(pick(BODY_LINES))
                 }
             }
@@ -724,6 +734,8 @@ class GameView(context: Context) : View(context) {
     }
 
     private var lastLineTime = -10f
+    private val recentTaps = ArrayDeque<Float>()
+    private var lastAngry = -100f
 
     private fun speak(line: String, duration: Float = 1.8f) {
         lastLineTime = character.time
@@ -758,9 +770,10 @@ class GameView(context: Context) : View(context) {
         private val UPGRADE_LINES = arrayOf("Yay! Makin kuat!", "Asyik, upgrade!")
         private val IDLE_LINES = listOf(
             "Ketuk aku dong~" to Character.Mood.HAPPY,
-            "Ayo kumpulkan koin!" to Character.Mood.HAPPY,
+            "Ayo kumpulkan koin!" to Character.Mood.LAUGH,
             "Bosen nih..." to Character.Mood.POUT,
-            "Halo? Masih di sana?" to Character.Mood.SURPRISED,
+            "Ngantuk..." to Character.Mood.SLEEPY,
+            "Halo? Masih di sana?" to Character.Mood.CONFUSED,
             "Cek toko yuk~" to Character.Mood.HAPPY,
         )
     }
