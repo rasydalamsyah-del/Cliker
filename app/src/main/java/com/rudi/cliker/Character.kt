@@ -137,7 +137,10 @@ class Character(context: Context) {
     private var speechStart = 0f
     private var speechEnd = 0f
     val isTalking: Boolean get() = speech != null && time < speechEnd
-    private var bounceT = -10f
+    // pantulan saat diketuk: pegas teredam, jadi ketukan beruntun menyambung halus tanpa patah
+    private var springY = 0f
+    private var springV = 0f
+    private var lastUpdate = 0f
 
     private val lip: Clip? get() = clips[LIP]
 
@@ -183,6 +186,16 @@ class Character(context: Context) {
 
     fun setMood(m: Mood, duration: Float) {
         if (m == Mood.NONE || !canReact) return
+        val moving = when (m) {
+            Mood.HAPPY -> "p_x_senyum"; Mood.LAUGH -> "p_x_tertawa"; Mood.SURPRISED -> "p_x_kaget"
+            Mood.POUT -> "p_x_cemberut"; Mood.SAD -> "p_x_sedih"; Mood.ANGRY -> "p_x_marah"
+            Mood.SHY -> "p_x_malu"; Mood.SLEEPY -> "p_x_ngantuk"; Mood.CONFUSED -> "p_x_bingung"; Mood.NONE -> ""
+        }
+        if (clips.containsKey(moving)) {
+            // wajah bergerak dari video: berubah, ditahan, lalu kembali sendiri
+            play(moving)
+            return
+        }
         val faces = clips[FACES]
         if (faces != null) {
             // wajah baru buatan Rudi, urutannya sama dengan klip p_ekspresi
@@ -205,31 +218,44 @@ class Character(context: Context) {
         holdUntil = time + duration
     }
 
-    fun bounce() { bounceT = time }
+    fun bounce() {
+        springV = (springV - 2.2f).coerceAtLeast(-6f)
+    }
 
     fun pat() {
-        bounceT = time
+        bounce()
         if (canReact) play("p_malu")
     }
 
     fun wave() { if (canReact) play("p_melambai") }
 
     fun cheer() {
-        bounceT = time
+        bounce()
         if (canReact) play("p_depan")
     }
 
     fun pose(id: String) { if (canReact) play(id) }
 
     fun update(t: Float) {
+        val dt = (t - lastUpdate).coerceIn(0f, 0.05f)
+        lastUpdate = t
         time = t
+        // pegas: kekakuan dan redaman dipilih supaya memantul 2 sampai 3 kali dalam setengah detik
+        var left = dt
+        while (left > 0f) {
+            val h = minOf(left, 0.008f)
+            val a = -260f * springY - 14f * springV
+            springV += a * h
+            springY = (springY + springV * h).coerceIn(-1.5f, 1.5f)
+            left -= h
+        }
         if (holdTick >= 0) {
             if (time >= holdUntil) start(if (isTalking) TALK else IDLE)
         } else if (tick() >= current.n) {
             val next = queue.removeFirstOrNull()
             when {
                 next != null -> start(next)
-                current.id == TALK && isTalking -> start(TALK)
+                isTalking -> start(TALK)
                 else -> start(IDLE)
             }
         }
@@ -276,10 +302,8 @@ class Character(context: Context) {
         // Napas pelan saat berdiri dan pantulan kecil saat diketuk, berporos di kaki.
         val standing = current.id.startsWith("p_")
         val breath = if (standing) 1f + 0.006f * sin(time * 2f * Math.PI.toFloat() / 3.6f) else 1f
-        val since = time - bounceT
-        val squash = if (since in 0f..0.5f) 1f - 0.035f * exp(-since * 7f) * sin(since * 25f) else 1f
-        val sy = breath * squash
-        val sx = 2f - squash
+        val sy = breath * (1f + 0.045f * springY)
+        val sx = 1f - 0.03f * springY
         val footX = box.centerX()
         val floor = box.bottom
         dst.set(
