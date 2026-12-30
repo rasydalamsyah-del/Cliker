@@ -294,7 +294,7 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Kegiatan ----------
 
-    // Gerakan kursi, tirai, jalan, dan lari sedang dibuat ulang dari video Gemini.
+    // Gerakan kursi dan tirai sedang dibuat ulang dari video Gemini.
     // Selama gambarnya belum ada, dia berpose atau berekspresi saja.
     private fun playOr(vararg ids: String) {
         if (!character.play(*ids) && !character.randomPose()) character.setMood(Character.Mood.HAPPY, 1.2f)

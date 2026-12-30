@@ -102,7 +102,7 @@ class Progress(private val prefs: SharedPreferences) {
     companion object {
         val ITEMS = listOf(
             Item("kursi", "Kursi kayu", "Duduk, membaca, berpose. Membuka Membaca", 150, ready = false),
-            Item("sepatu", "Sepatu lari", "Lari pagi. Membuka Lari pagi", 400, ready = false),
+            Item("sepatu", "Sepatu lari", "Lari pagi. Membuka Lari pagi", 400),
             Item("tirai", "Tirai ganti baju", "Ganti baju di balik tirai. Membuka Gaya", 1_000, ready = false),
             Item("tanaman", "Pot tanaman", "Menyiram tanaman. Membuka Berkebun", 2_000, ready = false),
             Item("rak", "Rak buku", "Mengambil dan menyusun buku. Membuka Belajar", 3_000, ready = false),
