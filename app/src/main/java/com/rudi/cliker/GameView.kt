@@ -250,7 +250,7 @@ class GameView(context: Context) : View(context) {
         if (!greeted && t > 0.5f) {
             greeted = true
             lastInteraction = t
-            character.wave()
+            character.wave(arrayOf(Character.Mood.NONE, Character.Mood.HAPPY, Character.Mood.SHY).random())
             character.setMood(Character.Mood.HAPPY, 1f)
             val line = when {
                 offlineGain > 0 -> "Aku dapat ${formatNumber(offlineGain)} koin waktu kamu pergi!"
@@ -285,7 +285,7 @@ class GameView(context: Context) : View(context) {
         if (t > nextIdleWave && idle > 5f && character.canReact && !character.isTalking) {
             nextIdleWave = t + 60f + Random.nextFloat() * 30f
             lastIdleLine = t
-            character.wave()
+            character.wave(arrayOf(Character.Mood.NONE, Character.Mood.HAPPY, Character.Mood.SHY).random())
             character.say("Halo~ masih di sini?", 2.4f)
         }
     }
