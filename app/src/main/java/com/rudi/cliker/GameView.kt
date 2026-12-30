@@ -292,25 +292,33 @@ class GameView(context: Context) : View(context) {
 
     // ---------- Kegiatan ----------
 
+    // Gerakan kursi, tirai, jalan, dan lari sedang dibuat ulang dari video Gemini.
+    // Selama gambarnya belum ada, dia berpose atau berekspresi saja.
+    private fun playOr(vararg ids: String) {
+        if (!character.play(*ids) && !character.randomPose()) character.setMood(Character.Mood.HAPPY, 1.2f)
+    }
+
     private fun chairScene(vararg seated: String) {
-        character.play("x_kekanan", "c_dorong", "c_putar", "c_duduk", *seated, "c_berdiri", "r_darikiri")
+        playOr("x_kekanan", "c_dorong", "c_putar", "c_duduk", *seated, "c_berdiri", "r_darikiri")
     }
 
     private fun curtainScene() {
-        character.play("x_kekiri", "t_jalan", "t_tongkat", "t_tirai", "t_masuk", "t_keluar", "r_darikanan")
+        playOr("x_kekiri", "t_jalan", "t_tongkat", "t_tirai", "t_masuk", "t_keluar", "r_darikanan")
     }
 
     /** Kegiatan bergantian. Kursi, lari, dan tirai hanya muncul kalau barangnya sudah dibeli. */
     private fun startActivity() {
         val list = ArrayList<Int>()
-        list.add(0); list.add(2); list.add(5)
-        if (progress.owns("kursi")) list.add(1)
-        if (progress.owns("tirai")) list.add(3)
-        if (progress.owns("sepatu")) list.add(4)
+        if (character.has("w_kanan")) list.add(0)
+        if (character.has("w_kiri")) list.add(2)
+        list.add(5)
+        if (progress.owns("kursi") && character.has("c_duduk")) list.add(1)
+        if (progress.owns("tirai") && character.has("t_jalan")) list.add(3)
+        if (progress.owns("sepatu") && character.has("w_lari")) list.add(4)
         list.sort()
         val turn = list[activityTurn++ % list.size]
         when (turn) {
-            0 -> { character.play("w_kanan"); character.say("Jalan-jalan dulu ah~", 2f) }
+            0 -> { playOr("w_kanan"); character.say("Jalan-jalan dulu ah~", 2f) }
             1 -> {
                 val pool = Character.SEATED.toMutableList()
                 if (progress.level("baca") == 0) pool.remove("c_baca")
@@ -318,11 +326,11 @@ class GameView(context: Context) : View(context) {
                 chairScene(pool[0], pool[1])
                 character.say("Duduk dulu ah~", 2f)
             }
-            2 -> { character.play("w_kiri"); character.say("Ke sana sebentar~", 2f) }
+            2 -> { playOr("w_kiri"); character.say("Ke sana sebentar~", 2f) }
             3 -> { curtainScene(); character.say("Aku ganti baju dulu ya~", 2.2f) }
-            4 -> { character.play("w_lari"); character.say("Lari sebentar!", 1.8f) }
+            4 -> { playOr("w_lari"); character.say("Lari sebentar!", 1.8f) }
             else -> {
-                character.pose(Character.POSES[Random.nextInt(Character.POSES.size)])
+                if (!character.randomPose()) character.setMood(Character.Mood.HAPPY, 1.2f)
                 character.say(pick(BODY_LINES), 1.8f)
             }
         }
@@ -583,7 +591,7 @@ class GameView(context: Context) : View(context) {
         panel = Panel.NONE
         when (item.id) {
             "kursi" -> { chairScene("c_silang", "c_lambai"); speak("Yay, kursi baru! Makasih!", 2.4f) }
-            "sepatu" -> { character.play("w_lari"); speak("Sepatu baru! Ayo lari!", 2.2f) }
+            "sepatu" -> { playOr("w_lari"); speak("Sepatu baru! Ayo lari!", 2.2f) }
             "tirai" -> { curtainScene(); speak("Tirai baru! Aku ganti baju ya~", 2.4f) }
         }
         nextActivity = character.time + 40f
@@ -604,7 +612,7 @@ class GameView(context: Context) : View(context) {
         val lv = progress.level(s.id)
         when (s.id) {
             "baca" -> { chairScene("c_baca", "c_baca"); speak("Membaca Lv.$lv! Makin pintar~", 2.4f) }
-            "lari" -> { character.play("w_lari"); speak("Lari pagi Lv.$lv!", 2f) }
+            "lari" -> { playOr("w_lari"); speak("Lari pagi Lv.$lv!", 2f) }
             "gaya" -> {
                 if (lv == 1 || lv % 3 == 0) curtainScene() else character.pose("p_condong")
                 speak("Gaya Lv.$lv! Cantik kan?", 2.2f)
@@ -697,7 +705,7 @@ class GameView(context: Context) : View(context) {
             Character.Area.BODY -> {
                 character.bounce()
                 if (character.canReact && Random.nextFloat() < 0.12f) {
-                    character.pose(Character.POSES[Random.nextInt(Character.POSES.size)])
+                    character.randomPose()
                     speak(pick(BODY_LINES))
                 } else if (!character.isTalking && Random.nextFloat() < 0.15f) {
                     character.setMood(if (Random.nextBoolean()) Character.Mood.HAPPY else Character.Mood.LAUGH, 1f)

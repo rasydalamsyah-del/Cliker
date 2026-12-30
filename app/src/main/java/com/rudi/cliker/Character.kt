@@ -114,12 +114,13 @@ class Character(context: Context) {
     val clipId: String get() = current.id
 
     /** Mainkan beberapa klip berurutan, menggantikan apa pun yang sedang berjalan. */
-    fun play(vararg ids: String) {
+    fun play(vararg ids: String): Boolean {
         val list = ids.filter { clips.containsKey(it) }
-        if (list.isEmpty()) return
+        if (list.isEmpty()) return false
         queue.clear()
         queue.addAll(list.drop(1))
         start(list[0])
+        return true
     }
 
     private fun start(id: String) {
@@ -224,17 +225,24 @@ class Character(context: Context) {
 
     fun pat() {
         bounce()
-        if (canReact) play("p_malu")
+        // menunduk malu dari video kalau ada, kalau belum ada cukup wajah malu
+        if (canReact && !play("p_malu")) setMood(Mood.SHY, 1f)
     }
 
     fun wave() { if (canReact) play("p_melambai") }
 
     fun cheer() {
         bounce()
-        if (canReact) play("p_depan")
+        if (canReact && !play("p_depan")) setMood(Mood.LAUGH, 1f)
     }
 
-    fun pose(id: String) { if (canReact) play(id) }
+    fun pose(id: String): Boolean = canReact && play(id)
+
+    /** Pose acak dari yang sudah ada gambarnya. */
+    fun randomPose(): Boolean {
+        val have = POSES.filter { has(it) }
+        return have.isNotEmpty() && pose(have.random())
+    }
 
     fun update(t: Float) {
         val dt = (t - lastUpdate).coerceIn(0f, 0.05f)
@@ -347,7 +355,8 @@ class Character(context: Context) {
         private const val EXPR_SURPRISED = 9  // terkejut
         private const val EXPR_POUT = 2       // sedih
 
-        val POSES = arrayOf("p_melipat", "p_depan", "p_belakang", "p_condong", "p_membungkuk")
+        // Hanya gerakan dari video Gemini yang dipasang sekarang. Yang lain menyusul.
+        val POSES = arrayOf("p_melambai", "p_condong", "p_melipat", "p_depan", "p_belakang", "p_membungkuk")
         val SEATED = arrayOf("c_silang", "c_dagu", "c_sandar", "c_baca", "c_lambai")
     }
 }
