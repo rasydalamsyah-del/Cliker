@@ -205,7 +205,11 @@ class Character(context: Context) {
     fun draw(canvas: Canvas, s: Float, ox: Float, oy: Float) {
         val k = (if (holdTick >= 0) holdTick else tick()).coerceIn(0, current.n - 1)
         val want = current.idx[k]
-        val bmp = if (want >= 0) bitmap(want) else null
+        if (want < 0) {            // dia sedang di luar layar
+            lastIdx = -1
+            return
+        }
+        val bmp = bitmap(want)
         if (bmp != null) {
             lastIdx = want; lastX = current.x[k]; lastY = current.y[k]
         }
