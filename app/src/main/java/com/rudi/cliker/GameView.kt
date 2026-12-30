@@ -278,7 +278,9 @@ class GameView(context: Context) : View(context) {
                 character.say("Belikan aku kursi dong~")
             } else {
                 val (line, mood) = IDLE_LINES[Random.nextInt(IDLE_LINES.size)]
-                character.setMood(mood, 1.2f)
+                // ngantuk dan sedih punya gerakan seluruh badan dari video Gemini
+                val body = when (mood) { Character.Mood.SLEEPY -> "p_ngantuk"; Character.Mood.SAD -> "p_sedih"; else -> null }
+                if (body == null || !character.pose(body)) character.setMood(mood, 1.2f)
                 character.say(line)
             }
         }
@@ -312,6 +314,7 @@ class GameView(context: Context) : View(context) {
         if (character.has("w_kanan")) list.add(0)
         if (character.has("w_kiri")) list.add(2)
         list.add(5)
+        if (character.has("p_kesamping") && character.has("p_kedepan")) list.add(6)
         if (progress.owns("kursi") && character.has("c_duduk")) list.add(1)
         if (progress.owns("tirai") && character.has("t_jalan")) list.add(3)
         if (progress.owns("sepatu") && character.has("w_lari")) list.add(4)
@@ -329,6 +332,7 @@ class GameView(context: Context) : View(context) {
             2 -> { playOr("w_kiri"); character.say("Ke sana sebentar~", 2f) }
             3 -> { curtainScene(); character.say("Aku ganti baju dulu ya~", 2.2f) }
             4 -> { playOr("w_lari"); character.say("Lari sebentar!", 1.8f) }
+            6 -> { character.play("p_kesamping", "p_kedepan"); character.say("Ada apa di sana ya?", 2f) }
             else -> {
                 if (!character.randomPose()) character.setMood(Character.Mood.HAPPY, 1.2f)
                 character.say(pick(BODY_LINES), 1.8f)

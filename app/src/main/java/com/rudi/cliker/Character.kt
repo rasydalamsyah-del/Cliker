@@ -34,8 +34,8 @@ class Character(context: Context) {
     private val frameW: IntArray
     private val frameH: IntArray
     private val clips = HashMap<String, Clip>()
-    /** Ekspresi yang punya gambar kepala untuk pose seluruh badan. */
-    private val faceNames = HashSet<String>()
+    /** Per pose seluruh badan: ekspresi yang punya gambar kepala. */
+    private val faceNames = HashMap<String, HashSet<String>>()
     /** Per pose, per tick: matriks gambar kepala ke panggung (a, b, tx, c, d, ty). */
     private val head = HashMap<String, Array<FloatArray>>()
 
@@ -61,8 +61,10 @@ class Character(context: Context) {
         // Wajah ekspresi Gemini yang sudah ditempel rapi ke pose seluruh badan (melambai, condong), satu gambar kepala per tick.
         try {
             val f = JSONObject(assets.open("anim/faces.json").bufferedReader().use { it.readText() })
-            val fs = f.getJSONArray("faces")
-            for (i in 0 until fs.length()) faceNames.add(fs.getString(i))
+            val fs = f.getJSONObject("faces")
+            for (id in fs.keys()) {
+                val a = fs.getJSONArray(id); faceNames[id] = HashSet<String>().apply { for (i in 0 until a.length()) add(a.getString(i)) }
+            }
             val hs = f.getJSONObject("head")
             for (id in hs.keys()) {
                 val rows = hs.getJSONArray(id)
@@ -176,7 +178,7 @@ class Character(context: Context) {
     fun poseWith(id: String, mood: Mood): Boolean {
         if (!canReact || !play(id)) return false
         val f = faceName(mood)
-        if (f != null && f in faceNames && head[id]?.size == current.n) comboFace = f
+        if (f != null && faceNames[id]?.contains(f) == true && head[id]?.size == current.n) comboFace = f
         return true
     }
 
@@ -428,7 +430,7 @@ class Character(context: Context) {
         private const val EXPR_POUT = 2       // sedih
 
         // Hanya gerakan dari video Gemini yang dipasang sekarang. Yang lain menyusul.
-        val POSES = arrayOf("p_melambai", "p_condong", "p_melipat", "p_depan", "p_belakang", "p_membungkuk")
+        val POSES = arrayOf("p_melambai", "p_condong", "p_melipat", "p_depan", "p_belakang", "p_membungkuk", "p_miring", "p_napas")
         // wajah yang cocok untuk pose ramah; NONE memakai wajah asli dari video
         val FRIENDLY = arrayOf(Mood.NONE, Mood.NONE, Mood.HAPPY, Mood.LAUGH, Mood.SHY, Mood.SURPRISED, Mood.CONFUSED)
         val SEATED = arrayOf("c_silang", "c_dagu", "c_sandar", "c_baca", "c_lambai")
