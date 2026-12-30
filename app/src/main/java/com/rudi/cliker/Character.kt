@@ -4,8 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
@@ -36,9 +34,9 @@ class Character(context: Context) {
     private val frameW: IntArray
     private val frameH: IntArray
     private val clips = HashMap<String, Clip>()
-    /** Wajah per ekspresi: jumlah gambar dan gambar puncaknya. */
-    private val faceInfo = HashMap<String, IntArray>()
-    /** Per pose, per tick: matriks wajah ke panggung (a, b, tx, c, d, ty) lalu warna r, g, b. */
+    /** Ekspresi yang punya gambar kepala untuk pose seluruh badan. */
+    private val faceNames = HashSet<String>()
+    /** Per pose, per tick: matriks gambar kepala ke panggung (a, b, tx, c, d, ty). */
     private val head = HashMap<String, Array<FloatArray>>()
 
     init {
@@ -60,15 +58,15 @@ class Character(context: Context) {
             }
             clips[id] = Clip(id, idx, xs, ys)
         }
-        // Wajah ekspresi Gemini yang bisa ditempel ke pose seluruh badan (melambai, condong).
+        // Wajah ekspresi Gemini yang sudah ditempel rapi ke pose seluruh badan (melambai, condong), satu gambar kepala per tick.
         try {
             val f = JSONObject(assets.open("anim/faces.json").bufferedReader().use { it.readText() })
-            val fs = f.getJSONObject("faces")
-            for (name in fs.keys()) { val o = fs.getJSONObject(name); faceInfo[name] = intArrayOf(o.getInt("n"), o.getInt("peak")) }
+            val fs = f.getJSONArray("faces")
+            for (i in 0 until fs.length()) faceNames.add(fs.getString(i))
             val hs = f.getJSONObject("head")
             for (id in hs.keys()) {
                 val rows = hs.getJSONArray(id)
-                head[id] = Array(rows.length()) { r -> val a = rows.getJSONArray(r); FloatArray(9) { a.getDouble(it).toFloat() } }
+                head[id] = Array(rows.length()) { r -> val a = rows.getJSONArray(r); FloatArray(6) { a.getDouble(it).toFloat() } }
             }
         } catch (e: Exception) { }
     }
@@ -101,7 +99,7 @@ class Character(context: Context) {
         }
     }
 
-    private val faceCache = LruCache<String, Bitmap>(48)
+    private val faceCache = LruCache<String, Bitmap>(40)
     private val facePending = ConcurrentHashMap.newKeySet<String>()
 
     private fun faceBitmap(key: String): Bitmap? {
@@ -109,7 +107,7 @@ class Character(context: Context) {
         if (facePending.add(key)) loader.execute {
             try {
                 val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                assets.open("anim/face/$key.webp").use { BitmapFactory.decodeStream(it, null, opts) }
+                assets.open("anim/fx/$key.webp").use { BitmapFactory.decodeStream(it, null, opts) }
                     ?.let { synchronized(faceCache) { faceCache.put(key, it) } }
             } catch (e: Exception) { }
             facePending.remove(key)
@@ -178,28 +176,8 @@ class Character(context: Context) {
     fun poseWith(id: String, mood: Mood): Boolean {
         if (!canReact || !play(id)) return false
         val f = faceName(mood)
-        if (f != null && faceInfo.containsKey(f) && head[id]?.size == current.n) comboFace = f
+        if (f != null && f in faceNames && head[id]?.size == current.n) comboFace = f
         return true
-    }
-
-    /** Gambar wajah ke-berapa pada tick [k]: naik ke puncak, ditahan, lalu kembali di akhir (sama dengan v25_combo.py). */
-    private fun faceIndex(k: Int, n: Int, m: Int, pk: Int): Int {
-        val lead = 4; val tail = 4; val body = n - lead - tail
-        if (k < lead) return 0
-        if (k >= n - tail) return m - 1
-        val j = k - lead
-        val riseN = pk + 1; val fallN = m - pk
-        return if (riseN + fallN > body) {
-            val r = maxOf(2, body / 2); val f = body - r
-            if (j < r) Math.round(pk * j / (r - 1).toFloat()) else Math.round(pk + (m - 1 - pk) * (j - r) / maxOf(1, f - 1).toFloat())
-        } else {
-            val mid = body - riseN - fallN
-            when {
-                j < riseN -> j
-                j < riseN + mid -> pk
-                else -> pk + (j - riseN - mid)
-            }
-        }.coerceIn(0, m - 1)
     }
 
     private fun tick(): Int = ((time - clipStart) * fps).toInt()
@@ -347,8 +325,8 @@ class Character(context: Context) {
         for (j in k until minOf(k + 16, current.n)) request(current.idx[j])
         queue.firstOrNull()?.let { id -> clips[id]?.let { c -> for (j in 0 until minOf(10, c.n)) request(c.idx[j]) } }
         comboFace?.let { f ->
-            val rows = head[current.id]; val info = faceInfo[f]
-            if (rows != null && info != null) for (j in k until minOf(k + 8, rows.size)) faceBitmap("${f}_${faceIndex(j, rows.size, info[0], info[1])}")
+            val rows = head[current.id]
+            if (rows != null) for (j in k until minOf(k + 8, rows.size)) faceBitmap("${current.id}_${f}_$j")
         }
     }
 
@@ -403,22 +381,18 @@ class Character(context: Context) {
         // Ekspresi Gemini di atas pose seluruh badan, mengikuti kepala tiap tick.
         val f = comboFace ?: return
         val rows = head[current.id] ?: return
-        val info = faceInfo[f] ?: return
         val kk = tick().coerceIn(0, rows.size - 1)
-        val fb = faceBitmap("${f}_${faceIndex(kk, rows.size, info[0], info[1])}") ?: return
+        val fb = faceBitmap("${current.id}_${f}_$kk") ?: return
         val r = rows[kk]
         val ax = s * sx; val ay = s * sy
         faceMatrix.setValues(floatArrayOf(
             ax * r[0], ax * r[1], ax * r[2] + ox + s * footX * (1f - sx),
             ay * r[3], ay * r[4], ay * r[5] + oy + s * floor * (1f - sy),
             0f, 0f, 1f))
-        faceColor.setScale(r[6], r[7], r[8], 1f)
-        facePaint.colorFilter = ColorMatrixColorFilter(faceColor)
         canvas.drawBitmap(fb, faceMatrix, facePaint)
     }
 
     private val faceMatrix = Matrix()
-    private val faceColor = ColorMatrix()
     private val facePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
     fun speechAlpha(): Float {
