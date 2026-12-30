@@ -139,6 +139,40 @@ class Character(context: Context) {
     val isTalking: Boolean get() = speech != null && time < speechEnd
     private var bounceT = -10f
 
+    private val lip: Clip? get() = clips[LIP]
+
+    /**
+     * Bentuk mulut untuk huruf yang sedang diucapkan: 0 diam, 1 A, 2 I, 3 U, 4 E, 5 O, 6 M (juga B dan P).
+     * Konsonan lain memakai bentuk vokal sesudahnya, seperti orang bicara sungguhan.
+     */
+    private fun viseme(): Int {
+        val text = speech ?: return 0
+        if (!isTalking || text.isEmpty()) return 0
+        val per = ((speechEnd - speechStart) * 0.8f / text.length).coerceIn(0.055f, 0.11f)
+        val i = ((time - speechStart) / per).toInt()
+        if (i < 0 || i >= text.length) return 0
+        fun shape(c: Char): Int = when (c.lowercaseChar()) {
+            'a' -> 1; 'i', 'y' -> 2; 'u', 'w' -> 3; 'e' -> 4; 'o' -> 5
+            'm', 'b', 'p' -> 6
+            else -> -1
+        }
+        val c = text[i]
+        val v = shape(c)
+        if (v >= 0) return v
+        if (!c.isLetter()) return 0
+        for (j in i + 1 until minOf(i + 3, text.length)) {
+            val n = shape(text[j]); if (n in 1..5) return n
+            if (!text[j].isLetter()) break
+        }
+        return 4
+    }
+
+    /** Kedip singkat sesekali saat bicara. */
+    private fun blinking(): Boolean {
+        val p = (time - speechStart - 0.9f) % 2.6f
+        return time - speechStart > 0.9f && p < 0.12f
+    }
+
     fun say(text: String, duration: Float = 2.2f) {
         speech = text
         speechStart = time
@@ -190,6 +224,7 @@ class Character(context: Context) {
             }
         }
         // Muat gambar yang akan segera dipakai.
+        if (current.id == IDLE || current.id == TALK) lip?.let { c -> for (j in 0 until c.n step 3) request(c.idx[j + 1]) }
         val k = if (holdTick >= 0) holdTick else tick()
         for (j in k until minOf(k + 16, current.n)) request(current.idx[j])
         queue.firstOrNull()?.let { id -> clips[id]?.let { c -> for (j in 0 until minOf(10, c.n)) request(c.idx[j]) } }
@@ -203,15 +238,23 @@ class Character(context: Context) {
 
     /** Panggung 1800x1300 digambar dengan skala [s], titik (0,0) panggung ada di ([ox],[oy]) layar. */
     fun draw(canvas: Canvas, s: Float, ox: Float, oy: Float) {
-        val k = (if (holdTick >= 0) holdTick else tick()).coerceIn(0, current.n - 1)
-        val want = current.idx[k]
+        var k = (if (holdTick >= 0) holdTick else tick()).coerceIn(0, current.n - 1)
+        var clip = current
+        // Saat bicara sambil berdiri, mulut mengikuti huruf di gelembung bicara.
+        val lipClip = lip
+        if (lipClip != null && current.id == TALK && holdTick < 0) {
+            clip = lipClip
+            val v = viseme()
+            k = (3 * (if (v > 0 && blinking()) 6 + v else v) + 1).coerceIn(0, lipClip.n - 1)
+        }
+        val want = clip.idx[k]
         if (want < 0) {            // dia sedang di luar layar
             lastIdx = -1
             return
         }
         val bmp = bitmap(want)
         if (bmp != null) {
-            lastIdx = want; lastX = current.x[k]; lastY = current.y[k]
+            lastIdx = want; lastX = clip.x[k]; lastY = clip.y[k]
         }
         val i = lastIdx
         if (i < 0) return
@@ -263,6 +306,7 @@ class Character(context: Context) {
         const val IDLE = "p_idle"
         const val TALK = "p_talk"
         const val EXPR = "p_expr"
+        const val LIP = "p_lip"
         // nomor ekspresi di klip p_expr
         private const val EXPR_HAPPY = 4      // senang
         private const val EXPR_SURPRISED = 9  // terkejut
