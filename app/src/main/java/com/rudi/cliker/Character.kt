@@ -24,7 +24,7 @@ class Character(context: Context) {
     enum class Area { HEAD, BODY, NONE }
     enum class Mood { NONE, HAPPY, LAUGH, SURPRISED, POUT, SAD, ANGRY, SHY, SLEEPY, CONFUSED }
 
-    private class Clip(val id: String, val idx: IntArray, val x: IntArray, val y: IntArray) {
+    private class Clip(val id: String, val idx: IntArray, val x: IntArray, val y: IntArray, val fps: Float) {
         val n get() = idx.size
     }
 
@@ -44,6 +44,8 @@ class Character(context: Context) {
     private var chairY = 0
     /** Diisi GameView: kursi sudah dibeli, jadi kursinya ada di kamar. */
     var chairShown = false
+    /** Saat kursi baru dibeli, kursinya belum ada di kamar sampai klip ini mulai (kursi sudah didorong masuk). */
+    var chairHiddenUntil: String? = null
 
     init {
         val text = assets.open("anim/clips.json").bufferedReader().use { it.readText() }
@@ -55,14 +57,16 @@ class Character(context: Context) {
         frameH = IntArray(fr.length()) { fr.getJSONArray(it).getInt(1) }
         val cs = root.getJSONObject("clips")
         for (id in cs.keys()) {
-            val seq = cs.getJSONObject(id).getJSONArray("frames")
+            val cj = cs.getJSONObject(id)
+            val seq = cj.getJSONArray("frames")
             val n = seq.length()
             val idx = IntArray(n); val xs = IntArray(n); val ys = IntArray(n)
             for (i in 0 until n) {
                 val e = seq.getJSONArray(i)
                 idx[i] = e.getInt(0); xs[i] = e.getInt(1); ys[i] = e.getInt(2)
             }
-            clips[id] = Clip(id, idx, xs, ys)
+            // Gerakan dari video Gemini diputar 20 gambar per detik, gerakan lama tetap pada kecepatan umumnya.
+            clips[id] = Clip(id, idx, xs, ys, cj.optDouble("fps", fps.toDouble()).toFloat())
         }
         root.optJSONObject("props")?.optJSONArray("kursi")?.let {
             chairIdx = it.getInt(0); chairX = it.getInt(1); chairY = it.getInt(2)
@@ -169,6 +173,7 @@ class Character(context: Context) {
 
     private fun start(id: String) {
         current = clips.getValue(id)
+        if (id == chairHiddenUntil) chairHiddenUntil = null
         clipStart = time
         holdTick = -1
         comboFace = null
@@ -191,7 +196,7 @@ class Character(context: Context) {
         return true
     }
 
-    private fun tick(): Int = ((time - clipStart) * fps).toInt()
+    private fun tick(): Int = ((time - clipStart) * current.fps).toInt()
 
     // ---------- Ekspresi, bicara, pantulan ----------
 
@@ -351,7 +356,7 @@ class Character(context: Context) {
     /** Panggung 1800x1300 digambar dengan skala [s], titik (0,0) panggung ada di ([ox],[oy]) layar. */
     fun draw(canvas: Canvas, s: Float, ox: Float, oy: Float) {
         // Klip kursi (c_...) sudah berisi kursinya sendiri; di luar klip itu kursi digambar di tempatnya, di belakang dia.
-        if (chairShown && chairIdx >= 0 && !current.id.startsWith("c_")) {
+        if (chairShown && chairHiddenUntil == null && chairIdx >= 0 && !current.id.startsWith("c_")) {
             request(chairIdx)
             bitmap(chairIdx)?.let { cb ->
                 chairDst.set(ox + chairX * s, oy + chairY * s,

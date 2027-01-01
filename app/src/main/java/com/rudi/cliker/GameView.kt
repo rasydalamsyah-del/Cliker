@@ -303,12 +303,14 @@ class GameView(context: Context) : View(context) {
 
     // Kursi sudah ada di kiri kamar: dia jalan ke kursi, duduk, berpose, berdiri, keluar ke kiri, lalu kembali ke tengah.
     private fun chairScene(vararg seated: String) {
+        character.chairHiddenUntil = null
         playOr("w_kekursi", "c_duduk", *seated, "c_berdiri", "w_kembali")
     }
 
     // Saat kursi baru dibeli: dia keluar ke kanan, masuk lagi mendorong kursi ke kiri kamar, memutarnya, lalu mencobanya.
     private fun chairArrives() {
-        playOr("c_dorong", "c_putar", "c_duduk", "c_silang", "c_lambai", "c_berdiri", "w_kembali")
+        character.chairHiddenUntil = "c_putar"
+        playOr("w_keluar", "c_dorong", "c_putar", "c_duduk", "c_silang", "c_lambai", "c_berdiri", "w_kembali")
     }
 
     private fun curtainScene() {
